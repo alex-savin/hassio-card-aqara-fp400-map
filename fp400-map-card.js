@@ -727,6 +727,20 @@ svg.editing .sz { opacity: .55; }
 const Base = typeof HTMLElement === "undefined" ? class {} : HTMLElement;
 
 export class Fp400MapCard extends Base {
+    /** Home Assistant's card editor: the fields worth trying with the preview next to them; the rest stays in YAML. */
+    static getConfigForm() {
+        const labels = {title: "Title", topic: "Zigbee2MQTT topic of the sensor", rotation: "Turn the map clockwise", mirror: "Mirror left and right"};
+        return {
+            schema: [
+                {name: "title", selector: {text: {}}},
+                {name: "topic", selector: {text: {}}},
+                {name: "rotation", selector: {number: {min: -180, max: 180, step: 1, mode: "box", unit_of_measurement: "°"}}}, // a slider would show an unset rotation at -180
+                {name: "mirror", selector: {boolean: {}}},
+            ],
+            computeLabel: (field) => labels[field.name],
+        };
+    }
+
     static getStubConfig() {
         return {topic: "zigbee2mqtt/<device friendly name>", rotation: 0, mirror: false};
     }

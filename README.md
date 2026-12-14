@@ -88,6 +88,9 @@ an outline, the room is framed. The sensor's symbol sits at the origin, or in th
 sensor's **Wall position** is a corner: it then reports along the walls. The left corner was measured on a sensor;
 the right one is taken as its mirror.
 
+`title`, `topic`, `rotation` and `mirror` can also be set in the dashboard's card editor, with the preview beside
+them. The other keys are YAML.
+
 ## Where the data comes from
 
 | Viewer | Source | Shows |
