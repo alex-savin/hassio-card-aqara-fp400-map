@@ -432,6 +432,7 @@ export function entityIds(prefix, overrides = {}) {
         entry_exit_mask: `text.${p}_entry_exit_mask_hex`,
         interference_mask: `text.${p}_interference_mask_hex`,
         installation_mode: `select.${p}_installation_mode`,
+        side_installation: `select.${p}_side_installation`,
         // Per zone endpoint, N = 3..10.
         zone_id: (n) => `sensor.${p}_zone_id_${n}`,
         zone_occupancy: (n) => `binary_sensor.${p}_occupancy_${n}`,
@@ -479,6 +480,7 @@ export function snapshotFromStates(states, ids) {
     }
     const settings = {};
     if (value(ids.installation_mode) !== null) settings.installation_mode = value(ids.installation_mode);
+    if (value(ids.side_installation) !== null) settings.side_installation = value(ids.side_installation);
     return {
         source: "entities",
         presence: onOff(ids.presence),
@@ -557,6 +559,15 @@ export function normalizeConfig(raw) {
         stale_seconds: seconds(raw.stale_seconds, 30, 3600),
         refresh_on_open: raw.refresh_on_open !== false,
     };
+}
+
+/**
+ * Where the sensor sits in its own frame (cm). Set to a corner, a wall sensor reports along the walls and sits in the
+ * grid's corner: x = +400 for the left corner (measured on a sensor), -400 for the right one (taken as its mirror).
+ */
+export function sensorPosition(settings) {
+    if (settings?.installation_mode === "ceiling") return [0, 0];
+    return [settings?.side_installation === "left_corner" ? 400 : settings?.side_installation === "right_corner" ? -400 : 0, 0];
 }
 
 /* ── The card ──────────────────────────────────────────────────────────────────────────────────────────── */
@@ -795,7 +806,7 @@ export class Fp400MapCard extends Base {
     _entityRefs() {
         if (!this._hass || !this._ids) return [];
         const ids = this._ids;
-        const list = [ids.presence, ids.human_count, ids.target_count, ids.tracking_status, ids.targets, ids.targets_xy, ids.edge_mask, ids.entry_exit_mask, ids.interference_mask, ids.installation_mode];
+        const list = [ids.presence, ids.human_count, ids.target_count, ids.tracking_status, ids.targets, ids.targets_xy, ids.edge_mask, ids.entry_exit_mask, ids.interference_mask, ids.installation_mode, ids.side_installation];
         for (const n of ZONE_ENDPOINTS) list.push(ids.zone_id(n), ids.zone_occupancy(n), ids.zone_count(n));
         for (let n = 1; n <= MAX_SOFTWARE_ZONES; n++) list.push(ids.software_occupancy(n), ids.software_count(n));
         return list.map((id) => this._hass.states[id]);
@@ -990,6 +1001,7 @@ export class Fp400MapCard extends Base {
             snap?.zones?.map((z) => [z.id, z.enabled, z.hex]) ?? null,
             snap?.softwareZones?.map((z) => [z.id, z.config]) ?? null,
             this._ceiling(snap),
+            sensorPosition(snap?.settings),
         ]);
         if (force || key !== this._staticKey) {
             this._staticKey = key;
@@ -1130,7 +1142,7 @@ export class Fp400MapCard extends Base {
         if (ceiling) for (const [x, y] of [[-600, -600], [600, -600], [600, 600], [-600, 600]]) at(x, y);
 
         // Sensor. Text and dots keep their size on screen when zoomed in.
-        const s = at(0, 0);
+        const s = at(...sensorPosition(snap?.settings));
         const span = () => Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), 200);
         const fs = Math.min(36, Math.max(10, span() / 34)) / (this._view?.k || 1);
         this._fs = fs;

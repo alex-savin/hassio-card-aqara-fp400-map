@@ -36,6 +36,7 @@ import {
     targetsTextCut,
     parseZones,
     snapshotFromPayload,
+    sensorPosition,
     snapshotFromStates,
     viewTransform,
 } from "../fp400-map-card.js";
@@ -469,4 +470,12 @@ test("configuration: the map turns by the card's own rotation only", () => {
     assert.equal(normalizeConfig({topic: "a/b"}).rotation, 0);
     assert.equal(normalizeConfig({topic: "a/b", rotation: -90}).rotation, -90);
     assert.equal(normalizeConfig({topic: "a/b", rotation: "x"}).rotation, 0);
+});
+
+test("the sensor's symbol: in the grid's corner when the sensor is set to a corner, else at the origin", () => {
+    assert.deepEqual(sensorPosition({side_installation: "left_corner"}), [400, 0]);
+    assert.deepEqual(sensorPosition({side_installation: "right_corner"}), [-400, 0]);
+    assert.deepEqual(sensorPosition({side_installation: "wall"}), [0, 0]);
+    assert.deepEqual(sensorPosition({installation_mode: "ceiling", side_installation: "left_corner"}), [0, 0]);
+    assert.deepEqual(sensorPosition(undefined), [0, 0]);
 });

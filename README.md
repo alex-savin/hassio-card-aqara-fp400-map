@@ -87,7 +87,9 @@ column 0 is x = +350..+400 cm), y = distance out from the sensor. Targets come i
 `rotation` turn the result for display; labels stay upright. Both belong to the card, not the device, so each card of a
 sensor can turn its map its own way. Without a room outline the map frames the monitored area; a sensor whose
 `installation_mode` is `ceiling` is framed 6 m all around instead, since it sees on every side (y can be negative). With
-an outline, the room is framed.
+an outline, the room is framed. The sensor's symbol sits at the origin, or in the grid's corner (x = ±400 cm) when the
+sensor's **Wall position** is a corner: it then reports along the walls. The left corner was measured on a sensor;
+the right one is taken as its mirror.
 
 ## Where the data comes from
 
@@ -113,7 +115,8 @@ recorder:
 
 **Entities used by the reduced view** (with `entity_prefix: dev`): `binary_sensor.dev_occupancy_1`,
 `sensor.dev_human_count`, `sensor.dev_targets` (or `sensor.dev_targets_xy` from earlier test builds of the converter),
-`text.dev_edge_mask_hex`, `text.dev_entry_exit_mask_hex`, `text.dev_interference_mask_hex`, per zone endpoint
+`text.dev_edge_mask_hex`, `text.dev_entry_exit_mask_hex`, `text.dev_interference_mask_hex`,
+`select.dev_side_installation`, per zone endpoint
 (N = 3..10) `sensor.dev_zone_id_N` (the zone it carries), `binary_sensor.dev_occupancy_N` and `sensor.dev_human_count_N`,
 per software zone (N = 1, 2, …) `binary_sensor.dev_software_zone_N_occupancy` and `sensor.dev_software_zone_N_count`,
 and `select.dev_installation_mode`. The zone list (`native_zones`) has
