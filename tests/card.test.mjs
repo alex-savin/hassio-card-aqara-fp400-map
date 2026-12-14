@@ -38,6 +38,7 @@ import {
     snapshotFromPayload,
     sensorPosition,
     snapshotFromStates,
+    Fp400MapCard,
     viewTransform,
 } from "../fp400-map-card.js";
 
@@ -478,4 +479,10 @@ test("the sensor's symbol: in the grid's corner when the sensor is set to a corn
     assert.deepEqual(sensorPosition({side_installation: "wall"}), [0, 0]);
     assert.deepEqual(sensorPosition({installation_mode: "ceiling", side_installation: "left_corner"}), [0, 0]);
     assert.deepEqual(sensorPosition(undefined), [0, 0]);
+});
+
+test("the card editor form covers title, topic, rotation and mirror", () => {
+    const form = Fp400MapCard.getConfigForm();
+    assert.deepEqual(form.schema.map((f) => f.name), ["title", "topic", "rotation", "mirror"]);
+    assert.equal(form.computeLabel({name: "mirror"}), "Mirror left and right");
 });
