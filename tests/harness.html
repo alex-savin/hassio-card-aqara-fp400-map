@@ -298,6 +298,12 @@ async function areasScenario(card) {
     const edge = sets().at(-1);
     check("Saving sends edge_mask_hex with the removed cell now ignored", edge.edge_mask_hex === "e00fe10fe00fe00fe00fe00fe00fe00fe00fffffffffffffffffffffffffffffffffffffffffffff", JSON.stringify(edge));
     check("…and is confirmed", /Monitored area saved/.test(message()) && count() === 80, message());
+    card._edit.draft = new Uint8Array(320).fill(1);
+    card._drawEditor();
+    check("Monitored cells beyond the map are reported", /lie beyond the map/.test($(".editor").textContent) && count() === 320);
+    click('[data-action="trim"]');
+    check("…and Remove them drops exactly those", count() === card._visible.size && !$('[data-action="trim"]'), `${count()} of ${card._visible.size}`);
+    check("The base layer is clipped to the frame", root.querySelector(".base").getAttribute("clip-path")?.startsWith("url(#") && Number(root.querySelector("clipPath rect").getAttribute("width")) > 0);
     card._edit.draft = new Uint8Array(320);
     card._drawEditor();
     check("An empty monitored area cannot be saved", $('[data-action="save"]').disabled && /ignore the whole room/.test($(".editor").textContent));

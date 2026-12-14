@@ -138,7 +138,8 @@ Hiding the editor from non-admins is a convenience, not a lock: Home Assistant l
 - **Monitored area**: the cells the sensor watches; it ignores everything outside, such as people behind a wall. The
   sensor stores the opposite (the ignored cells, `edge_mask_hex`); the card draws and edits the watched cells and inverts
   on save. **Fit to room** picks the cells at least half inside the room outline. An empty monitored area cannot be
-  saved, and a zone partly outside it is warned about.
+  saved, and a zone partly outside it is warned about. With a room outline, monitored cells beyond the map are not
+  drawn and cannot be tapped; the editor says how many there are and offers **Remove them**.
 - **Entrances** (`entry_exit_mask_hex`): doorways, where the sensor picks up and drops people faster.
 - **Interference** (`interference_mask_hex`): things that move by themselves (a fan, a curtain); the sensor ignores
   movement there.

@@ -954,7 +954,8 @@ export class Fp400MapCard extends Base {
 <div class="map"><svg xmlns="http://www.w3.org/2000/svg" role="img"><defs>
 <pattern id="${this._uid}-h45" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(45)"><line class="hatch" x1="0" y1="0" x2="0" y2="12"/></pattern>
 <pattern id="${this._uid}-h135" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(135)"><line class="hatch" x1="0" y1="0" x2="0" y2="12"/></pattern>
-</defs><g class="base"></g><g class="zones"></g><g class="soft"></g><g class="edit"></g><g class="labels"></g><g class="trails"></g><g class="targets"></g></svg>
+<clipPath id="${this._uid}-clip"><rect/></clipPath>
+</defs><g class="base" clip-path="url(#${this._uid}-clip)"></g><g class="zones"></g><g class="soft"></g><g class="edit"></g><g class="labels"></g><g class="trails"></g><g class="targets"></g></svg>
 <div class="zoomctl"></div><div class="pop" hidden></div></div>
 <div class="editor"></div><div class="info"></div><div class="rows"></div><div class="legend"></div><div class="note"></div><div class="actions"></div></div></ha-card>`;
         const $ = (s) => this.shadowRoot.querySelector(s);
@@ -1428,6 +1429,11 @@ export class Fp400MapCard extends Base {
         const vb = this._viewBox();
         if (!el || !vb) return;
         el.svg.setAttribute("viewBox", `${f1(vb.x0)} ${f1(vb.y0)} ${f1(vb.w)} ${f1(vb.h)}`);
+        // The base layer is clipped to the frame: a wide card's svg is wider than the frame, and monitored cells beyond
+        // the room would show beside it.
+        const fr = this._frame;
+        const clip = el.svg.querySelector("clipPath rect");
+        for (const [k, v] of [["x", fr.x0], ["y", fr.y0], ["width", fr.x1 - fr.x0], ["height", fr.y1 - fr.y0]]) clip.setAttribute(k, f1(v));
         const zoomed = this._zoom() > 1;
         el.svg.classList.toggle("zoomed", zoomed);
         this._set(el.zoomctl, zoomed ? `<button class="btn" data-action="fit-view" title="Show the whole map (or double-click it)">Fit</button>` : "");
@@ -1950,6 +1956,8 @@ export class Fp400MapCard extends Base {
             if (!cells) warns.push("Draw at least one cell: with none, the sensor would ignore the whole room.");
             const cut = this._zones().filter((z) => z.bits.some((b, i) => b && !e.draft[i]));
             if (cut.length) warns.push(`Part of ${cut.map((z) => esc(this._zoneName(z.id))).join(", ")} is outside; the sensor will ignore movement there.`);
+            const hidden = e.draft.reduce((n, b, i) => n + (b && !this._visible.has(i) ? 1 : 0), 0); // beyond the frame, where nobody can tap
+            if (hidden) warns.push(`${hidden} monitored cell${hidden === 1 ? " lies" : "s lie"} beyond the map and cannot be drawn on. <button class="btn" data-action="trim"${dis}>Remove ${hidden === 1 ? "it" : "them"}</button>`);
         } else {
             const edge = maskBits(this._mqtt.masks.edge);
             let outside = 0;
@@ -2056,6 +2064,11 @@ export class Fp400MapCard extends Base {
         }
         if (action === "revert") return e.layer === "zone" ? this._openEditor(e.id) : e.layer === "software" ? this._openSoftware(e.id) : this._openLayer(e.layer);
         if (e.layer === "software") return this._onSoftAction(action, button, e, discardOk);
+        if (action === "trim") {
+            e.draft = e.draft.map((b, i) => (this._visible.has(i) ? b : 0));
+            e.message = null;
+            return this._redrawEdit();
+        }
         if (action === "fit" || action === "clear") {
             e.draft = action === "fit" ? roomCells(this._config.room.outline) : new Uint8Array(CELLS);
             e.message = null;
