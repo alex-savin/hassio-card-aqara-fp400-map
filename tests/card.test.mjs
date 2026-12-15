@@ -6,13 +6,17 @@ import {
     bitsToHex,
     CELLS,
     cellsAround,
+    deviceOptionsFromInfo,
     inSoftwareZone,
+    MAX_SOFTWARE_ZONES,
     parseSoftwareZone,
+    parseSoftwareZones,
     sameSetting,
-    sameSoftwareZone,
+    sameSoftwareZones,
     SETTINGS,
     snapTo,
     softwareZoneCorners,
+    softwareZonesFrom,
     COLS,
     cellAt,
     cellBox,
@@ -331,97 +335,98 @@ test("targets keep the leaving flag", () => {
 
 /* ── Software zones, settings, map rotation (0.4.0) ── */
 
-test("software zones parse like the converter's: JSON or an object, \"clear\" for none, anything else invalid", () => {
-    const z = parseSoftwareZone('{"name":"Couch","x_min":-100,"x_max":50,"y_min":200,"y_max":320}');
-    assert.deepEqual(z, {name: "Couch", x_min: -100, x_max: 50, y_min: 200, y_max: 320, absence_timeout: 3});
-    assert.deepEqual(parseSoftwareZone({x_min: 0, x_max: 10, y_min: 0, y_max: 10, absence_timeout: 0, rotation: 30}), {name: "Zone", x_min: 0, x_max: 10, y_min: 0, y_max: 10, absence_timeout: 0, rotation: 30});
-    assert.equal(parseSoftwareZone({x_min: 0, x_max: 10, y_min: 0, y_max: 10, rotation: 0}).rotation, undefined); // no turn, no key
-    for (const none of ["clear", "", null, undefined]) assert.equal(parseSoftwareZone(none), null, String(none));
-    const bad = [
-        "{nope",
-        "[1,2]",
-        {name: "", x_min: 0, x_max: 10, y_min: 0, y_max: 10},
-        {name: "x".repeat(33), x_min: 0, x_max: 10, y_min: 0, y_max: 10},
-        {x_min: "0", x_max: 10, y_min: 0, y_max: 10}, // numbers only, as the converter
-        {x_min: 10, x_max: 10, y_min: 0, y_max: 10}, // min < max
-        {x_min: 0, x_max: 2001, y_min: 0, y_max: 10},
-        {x_min: 0, x_max: 10, y_min: 0, y_max: 10, absence_timeout: 1.5},
-        {x_min: 0, x_max: 10, y_min: 0, y_max: 10, absence_timeout: 301},
-        {x_min: 0, x_max: 10, y_min: 0, y_max: 10, rotation: 181},
-    ];
-    for (const value of bad) assert.equal(parseSoftwareZone(value), undefined, JSON.stringify(value));
+test("software zones come from the device's software_zones option: rectangles in list order, unusable ones keep their place", () => {
+    const list = parseSoftwareZones([
+        {x_min: -100, x_max: 50, y_min: 200, y_max: 320},
+        {y_max: 150, y_min: 50, x_max: 100, x_min: 0, extra: "kept out"},
+        {x_min: 10, x_max: 10, y_min: 0, y_max: 10}, // min not below max
+        {x_min: "0", x_max: 10, y_min: 0, y_max: 10}, // numbers only
+        {x_min: 0, x_max: 10, y_min: 0}, // a bound missing
+        null,
+    ]);
+    assert.deepEqual(list, [{x_min: -100, x_max: 50, y_min: 200, y_max: 320}, {x_min: 0, x_max: 100, y_min: 50, y_max: 150}, null, null, null, null]);
+    for (const none of [undefined, null, true, "[]", {}]) assert.deepEqual(parseSoftwareZones(none), [], String(none));
+    assert.equal(parseSoftwareZone([1, 2, 3, 4]), null);
 });
 
-test("software zone containment: lower bounds in, upper bounds out; a turned zone looks from its own frame", () => {
+test("software zone containment as the converter counts: lower bounds in, upper bounds out", () => {
     const z = {x_min: -50, x_max: 50, y_min: 100, y_max: 200};
     assert.equal(inSoftwareZone({x: -50, y: 100}, z), true);
     assert.equal(inSoftwareZone({x: 49.9, y: 199.9}, z), true);
     assert.equal(inSoftwareZone({x: 50, y: 150}, z), false);
     assert.equal(inSoftwareZone({x: 0, y: 200}, z), false);
-    // Turned 90°: the target is turned by -90° first, x' = y, y' = -x. A box x' 100..200, y' -50..50 holds x -50..50, y 100..200.
-    const turned = {x_min: 100, x_max: 200, y_min: -50, y_max: 50, rotation: 90};
-    assert.equal(inSoftwareZone({x: 0, y: 150}, turned), true);
-    assert.equal(inSoftwareZone({x: 150, y: 0}, turned), false);
-    // The corners drawn for a turned zone are exactly the ones it contains: each corner turned back lands on the box.
-    const corners = softwareZoneCorners(turned).map(([x, y]) => [Math.round(x), Math.round(y)]);
-    assert.deepEqual(corners, [[50, 100], [50, 200], [-50, 200], [-50, 100]]);
-    const centre = corners.reduce((a, p) => [a[0] + p[0] / 4, a[1] + p[1] / 4], [0, 0]);
-    assert.equal(inSoftwareZone({x: centre[0], y: centre[1]}, turned), true);
-    // 45°: the centre of the drawn shape is inside, a point just past a corner is not.
-    const diamond = {x_min: 0, x_max: 100, y_min: 0, y_max: 100, rotation: 45};
-    const c45 = softwareZoneCorners(diamond).reduce((a, p) => [a[0] + p[0] / 4, a[1] + p[1] / 4], [0, 0]);
-    assert.equal(inSoftwareZone({x: c45[0], y: c45[1]}, diamond), true);
-    assert.equal(inSoftwareZone({x: 90, y: 10}, diamond), false); // inside the unturned box, outside the turned one
-    assert.equal(inSoftwareZone({x: 90, y: 10}, {...diamond, rotation: 0}), true);
     assert.deepEqual(softwareZoneCorners(z), [[-50, 100], [50, 100], [50, 200], [-50, 200]]);
 });
 
-test("a software zone as sent equals it as published (key order and a zero turn do not matter)", () => {
-    const sent = {name: "Desk", x_min: 0, x_max: 100, y_min: 50, y_max: 150, absence_timeout: 3};
-    const back = parseSoftwareZone(JSON.stringify({absence_timeout: 3, y_max: 150, y_min: 50, x_max: 100, x_min: 0, name: "Desk"}));
-    assert.equal(sameSoftwareZone(back, sent), true);
-    assert.equal(sameSoftwareZone(back, {...sent, absence_timeout: 4}), false);
-    assert.equal(sameSoftwareZone(null, null), true);
-    assert.equal(sameSoftwareZone(back, null), false);
+test("two software_zones lists match by their rectangles in order, whatever the key order", () => {
+    const sent = [{x_min: 0, x_max: 100, y_min: 50, y_max: 150}];
+    assert.equal(sameSoftwareZones([{y_max: 150, y_min: 50, x_max: 100, x_min: 0}], sent), true);
+    assert.equal(sameSoftwareZones([...sent, ...sent], sent), false);
+    assert.equal(sameSoftwareZones([{x_min: 0, x_max: 100, y_min: 50, y_max: 160}], sent), false);
+    assert.equal(sameSoftwareZones([], []), true);
+    assert.equal(sameSoftwareZones(null, []), false);
 });
 
-test("the snapshot lists software zones only when the device publishes them", () => {
-    assert.equal(snapshotFromPayload(last).softwareZones, null);
+test("the device's options are found in bridge/info by friendly name or address", () => {
+    const info = {config: {devices: {"0x54ef4410000000aa": {friendly_name: "lounge/fp400", software_zones: [{x_min: 0, x_max: 1, y_min: 0, y_max: 1}]}}}};
+    assert.equal(deviceOptionsFromInfo(info, "lounge/fp400").software_zones.length, 1);
+    assert.equal(deviceOptionsFromInfo(info, "0x54ef4410000000aa").friendly_name, "lounge/fp400");
+    assert.equal(deviceOptionsFromInfo(info, "kitchen/fp400"), null);
+    for (const bad of [null, {}, {config: {}}, {config: {devices: "x"}}]) assert.equal(deviceOptionsFromInfo(bad, "lounge/fp400"), null);
+});
+
+test("the snapshot's software zones: the option's list, with occupancy and count from the device's message", () => {
+    assert.equal(snapshotFromPayload(last).softwareZones, null); // the option not known yet
+    assert.deepEqual(snapshotFromPayload(last, []).softwareZones, []);
+    const list = parseSoftwareZones([{x_min: -100, x_max: 50, y_min: 200, y_max: 320}, {x_min: 0}]);
     const p = {
-        software_zone_1_config: '{"name":"Couch","x_min":-100,"x_max":50,"y_min":200,"y_max":320,"absence_timeout":3}',
         software_zone_1_occupancy: true,
         software_zone_1_count: 2,
-        software_zone_1_activity: "moving",
-        software_zone_1_available: true,
-        software_zone_2_config: "clear",
-        software_zone_2_occupancy: null,
-        software_zone_2_count: null,
-        software_zone_2_activity: null,
-        software_zone_2_available: false,
+        software_zone_2_occupancy: false,
+        software_zone_2_count: 0,
+        // Left in Zigbee2MQTT's state by a zone removed since: not a zone any more.
+        software_zone_3_occupancy: true,
+        software_zone_3_count: 1,
     };
-    const s = snapshotFromPayload(p).softwareZones;
-    assert.deepEqual(s.map((z) => [z.id, z.config?.name ?? null, z.occupied, z.count, z.activity, z.available]), [
-        [1, "Couch", true, 2, "moving", true],
-        [2, null, null, null, null, false],
+    const s = snapshotFromPayload(p, list).softwareZones;
+    assert.deepEqual(s.map((z) => [z.id, z.config, z.occupied, z.count]), [
+        [1, {x_min: -100, x_max: 50, y_min: 200, y_max: 320}, true, 2],
+        [2, null, false, 0],
     ]);
+    // Before the first position report the converter has published nothing for them.
+    assert.deepEqual(softwareZonesFrom(list, {}).map((z) => [z.occupied, z.count]), [[null, null], [null, null]]);
+});
+
+test("the reduced view lists the software zones from their entities, without rectangles", () => {
     const ids = entityIds("dev");
+    assert.equal(ids.software_occupancy(1), "binary_sensor.dev_software_zone_1_occupancy");
+    assert.equal(ids.software_count(1), "sensor.dev_software_zone_1_count");
     const fromStates = snapshotFromStates(
         {
-            [ids.software_config(3)]: {state: p.software_zone_1_config},
-            [ids.software_occupancy(3)]: {state: "on"},
-            [ids.software_count(3)]: {state: "1"},
-            [ids.software_activity(3)]: {state: "still"},
-            [ids.software_config(4)]: {state: "unknown"},
+            [ids.software_occupancy(1)]: {state: "on"},
+            [ids.software_count(1)]: {state: "1"},
+            [ids.software_occupancy(2)]: {state: "unknown"},
+            // Zone 4 without a zone 3: zones are numbered from 1 without gaps, so this is not one of them.
+            [ids.software_occupancy(4)]: {state: "on"},
         },
         ids,
     ).softwareZones;
-    assert.deepEqual(fromStates.map((z) => [z.id, z.config?.name ?? null, z.occupied, z.count, z.activity]), [
-        [3, "Couch", true, 1, "still"],
-        [4, null, null, null, null],
+    assert.deepEqual(fromStates, [
+        {id: 1, config: null, occupied: true, count: 1},
+        {id: 2, config: null, occupied: null, count: null},
     ]);
-    assert.equal(ids.software_config(1), "text.dev_software_zone_1_config");
-    assert.equal(ids.software_occupancy(1), "binary_sensor.dev_software_zone_1_occupancy");
-    assert.equal(ids.software_count(1), "sensor.dev_software_zone_1_count");
+    assert.equal(snapshotFromStates({}, ids).softwareZones, null);
+    const many = {};
+    for (let n = 1; n <= MAX_SOFTWARE_ZONES + 2; n++) many[ids.software_occupancy(n)] = {state: "off"};
+    assert.equal(snapshotFromStates(many, ids).softwareZones.length, MAX_SOFTWARE_ZONES);
+});
+
+test("configuration: software zone names by number, like the zones'", () => {
+    const c = normalizeConfig({topic: "z2m/lounge/fp400", software_zones: {1: "Dining", 2: "Walkway", x: "ignored"}});
+    assert.deepEqual(c.software_zones, {1: "Dining", 2: "Walkway"});
+    assert.deepEqual(normalizeConfig({topic: "z2m/fp400"}).software_zones, {});
+    assert.equal(c.base_topic, "z2m");
+    assert.equal(c.device, "lounge/fp400");
 });
 
 test("settings: only the keys the device publishes; values compare as written", () => {

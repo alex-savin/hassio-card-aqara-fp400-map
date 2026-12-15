@@ -2,28 +2,30 @@
 
 A Home Assistant dashboard card for the Aqara FP400 presence multi-sensor on Zigbee2MQTT. It draws one sensor on a
 map of its room: the area it monitors, its entrance and interference cells, its own detection zones, software zones,
-and the people it tracks, each with a short trail. Admins can also edit the zones and areas, forget a target or ignore
-its spot, and change the sensor's settings, all from the card. The map zooms and pans.
+and the people it tracks, each with a short trail. Admins can also edit the zones and areas, mark a
+target's spot as interference, and change the sensor's settings, all from the card. The map zooms and pans.
 
 - Live positions of every tracked target, with the sensor's zone it is in
 - The monitored area, entrances and interference cells, drawn and edited on the sensor's 50 cm grid
 - The sensor's own zones (up to 8) with occupancy and people count: create, reshape and delete them on the map
-- Software zones (rectangles Zigbee2MQTT checks the positions against), drawn and edited the same way
-- A popover on each dot: forget the target (for ghosts), or mark its spot as interference
-- A settings panel for the sensor's options, spatial learning and the settings-restore status
+- Software zones (rectangles Zigbee2MQTT checks the positions against, kept in the device's `software_zones` option),
+  drawn and edited the same way
+- A popover on each dot: mark its spot as interference (for a ghost that keeps coming back)
+- A settings panel for the sensor's options and spatial learning
 - An optional room outline with doors, windows and furniture, turned and mirrored to match your floor plan
 - Light and dark themes; a reduced, read-only view for users who are not admins
 
 ## Requirements
 
 - Home Assistant with the MQTT integration, and Zigbee2MQTT on the same broker.
-- FP400 support in Zigbee2MQTT. It comes with zigbee-herdsman-converters: the device itself arrives with
-  [Koenkk/zigbee-herdsman-converters#13812](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13812) (presence,
-  light, people count, activity, settings). Target positions follow in
-  [#13836](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13836); the sensor's own zones in
-  [#13890](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13890); movement events, software zones and settings
-  restore in later pull requests. Card 0.6.0 reads the zones as #13890 publishes them (per endpoint); 0.5.0 read the
-  names of earlier test builds.
+- FP400 support in Zigbee2MQTT. It comes with zigbee-herdsman-converters: the device itself
+  ([Koenkk/zigbee-herdsman-converters#13812](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13812): presence,
+  light, people count, activity, settings), target positions
+  ([#13836](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13836)) and the sensor's own zones
+  ([#13890](https://github.com/Koenkk/zigbee-herdsman-converters/pull/13890)) are in Zigbee2MQTT 2.14.4. Software zones
+  ([#14032](https://github.com/Koenkk/zigbee-herdsman-converters/pull/14032), converters 26.141.0) come with the
+  Zigbee2MQTT release after it. Card 0.7.0 reads software zones as #14032 keeps them (the `software_zones` option);
+  0.6.0 read them as earlier test builds of the converter kept them (`software_zone_N_config`).
 
 The card draws what the converter publishes and leaves out the rest, so parts of the map stay empty until the
 converter has them and the matching device options are on in Zigbee2MQTT:
@@ -32,7 +34,7 @@ converter has them and the matching device options are on in Zigbee2MQTT:
 |---|---|
 | Dots, trails, the popover | the device's `tracking` option |
 | The sensor's own zones | nothing more (the converter always reads them) |
-| Software zones | the device's `software_zones` option |
+| Software zones | rectangles in the device's `software_zones` option (drawn in the card's editor, or set in Zigbee2MQTT) |
 
 ## Install
 
@@ -46,11 +48,11 @@ converter has them and the matching device options are on in Zigbee2MQTT:
 ### Manually
 
 1. Copy `fp400-map-card.js` to `/config/www/`.
-2. Add the dashboard resource `/local/fp400-map-card.js?v=0.6.0` (type: JavaScript module). Change `?v=` on every
+2. Add the dashboard resource `/local/fp400-map-card.js?v=0.7.0` (type: JavaScript module). Change `?v=` on every
    update: browsers cache `/local/` files for a month.
 3. Add the card.
 
-The card's footnote ends with its version (`Card 0.6.0.`). If it shows an older one, the browser still has the old
+The card's footnote ends with its version (`Card 0.7.0.`). If it shows an older one, the browser still has the old
 file: reload the page (Companion app: Settings → Companion app → Debugging → Reset frontend cache).
 
 ## Configuration
@@ -63,6 +65,7 @@ title: Lounge                             # optional
 rotation: 180                             # optional; degrees clockwise, turns the whole map (default 0)
 mirror: false                             # optional; flips x before turning
 zones: {1: Table, 2: Sofa, 3: Armchair}   # optional; names of the sensor's zones (default "Zone N")
+software_zones: {1: Dining}               # optional; names of the software zones (default "Software zone N")
 trail_seconds: 15                         # optional; 0 turns trails off (max 120)
 stale_seconds: 30                         # optional; dots go hollow when nothing arrived for this long
 refresh_on_open: true                     # optional; see "Opening the card in an empty room"
@@ -90,8 +93,8 @@ an outline, the room is framed.
 
 | Viewer | Source | Shows |
 |---|---|---|
-| Admin user | The device's Zigbee2MQTT topic, through Home Assistant's websocket (`mqtt/subscribe`) | Everything: all targets with their zone, masks, zone outlines |
-| Anyone else, or no `topic`, or the subscription fails | The device's Home Assistant entities | Reduced view: positions from `targets`, masks, presence, counts, occupancy of the zones named in the card (no outlines), software zones. No editing |
+| Admin user | The device's Zigbee2MQTT topic, through Home Assistant's websocket (`mqtt/subscribe`), and Zigbee2MQTT's retained `<base_topic>/bridge/info` for the device's options | Everything: all targets with their zone, masks, zone and software zone outlines |
+| Anyone else, or no `topic`, or the subscription fails | The device's Home Assistant entities | Reduced view: positions from `targets`, masks, presence, counts, occupancy of the zones named in the card and of the software zones (no outlines). No editing |
 
 Home Assistant only lets admin users listen to MQTT topics, which is why there are two views.
 
@@ -112,7 +115,8 @@ recorder:
 `sensor.dev_human_count`, `sensor.dev_targets` (or `sensor.dev_targets_xy` from earlier test builds of the converter),
 `text.dev_edge_mask_hex`, `text.dev_entry_exit_mask_hex`, `text.dev_interference_mask_hex`, per zone endpoint
 (N = 3..10) `sensor.dev_zone_id_N` (the zone it carries), `binary_sensor.dev_occupancy_N` and `sensor.dev_human_count_N`,
-the software zones' four entities each (see below) and `select.dev_installation_mode`. The zone list (`native_zones`) has
+per software zone (N = 1, 2, …) `binary_sensor.dev_software_zone_N_occupancy` and `sensor.dev_software_zone_N_count`,
+and `select.dev_installation_mode`. The zone list (`native_zones`) has
 no entity, so the reduced view draws no zone outlines. Every zone endpoint answers, also those without a zone (firmware
 63), so the reduced view lists only the zones named in the card's `zones:`.
 
@@ -123,7 +127,8 @@ monitoring mask; at most once a minute per page). `refresh_on_open: false` turns
 ## Editing (admins, live view)
 
 **Edit zones and areas** (bottom right) opens the editor on the map. Its first row picks the layer: **Zones**,
-**Software zones** (when the device publishes them), or one of the sensor's three areas.
+**Software zones** (once Zigbee2MQTT's `bridge/info` has brought the device's options), or one of the sensor's three
+areas.
 
 Hiding the editor from non-admins is a convenience, not a lock: Home Assistant lets any user call `mqtt.publish`.
 `zone_editor: false` removes every write from the card: the editor, the settings panel and the dot popover.
@@ -170,34 +175,34 @@ Hiding the editor from non-admins is a convenience, not a lock: Home Assistant l
 ### Software zones
 
 Software zones are rectangles that Zigbee2MQTT checks the tracked positions against; the sensor knows nothing of them.
-The layer appears when the device's state carries `software_zone_N_config` keys, that is with the device's
-`software_zones` option on in Zigbee2MQTT (eight slots, N = 1..8).
+They live in the device's `software_zones` option, a list of `{x_min, x_max, y_min, y_max}` in cm in the sensor's frame.
+Zone N is entry N of the list, and the converter publishes `software_zone_N_occupancy` and `software_zone_N_count`
+(a target counts when `x_min ≤ x < x_max` and `y_min ≤ y < y_max`). The option is not part of the device's state: the
+card reads it from Zigbee2MQTT's retained `<base_topic>/bridge/info`, which Zigbee2MQTT publishes again after every
+change, so a change made in Zigbee2MQTT's own frontend shows at once.
 
-- Pick a zone, or **+ New** (the lowest free slot). Drag a rectangle on the map to place it, in 10 cm steps; it is drawn
-  in the sensor's frame, so with a turned map it shows turned too. Give it a **Name** (1 to 32 characters) and
-  **Empty after** (the absence timeout, 0 to 300 s, default 3).
-- **Create zone** / **Save zone** sends `{"software_zone_N_config": "<JSON>"}` to `<topic>/set`, the JSON being
-  `{name, x_min, x_max, y_min, y_max, absence_timeout}` in cm (plus `rotation` if the zone had one). The write counts as
-  done when the published config parses to the same zone. **Delete zone** sends `"clear"`. Errors and the 20 s timeout
-  work as for the sensor's zones.
-- A zone with a `rotation` (set some other way; the card draws new zones unturned) is drawn turned, and the card counts a
-  target as inside the way the converter does: turn the target by -rotation, then check `[x_min, x_max) × [y_min, y_max)`.
-  Drawing a new rectangle over a turned zone replaces it without the turn (the editor says so).
+- Pick a zone, or **+ New** (added at the end of the list; the card handles up to 16). Drag a rectangle on the map to
+  place it, in 10 cm steps; it is drawn in the sensor's frame, so with a turned map it shows turned too.
+- **Create zone** / **Save zone** writes the whole list to `<base_topic>/bridge/request/device/options`
+  (`{"id": "<device>", "options": {"software_zones": [...]}, "transaction": "<id>"}`), with the other zones as
+  Zigbee2MQTT holds them. Zigbee2MQTT's answer on `bridge/response/device/options` (same transaction) confirms it, or
+  its error is shown; nothing within 20 s ends in a timeout message.
+- **Delete zone** writes the list without it. The zones after it move up one number, and so do their Home Assistant
+  entities; the card asks first and says so.
+- Names are not stored in Zigbee2MQTT: name the zones in the card's `software_zones:` by number. They stay with the
+  numbers, so rename them after deleting a zone in the middle.
+- An entry the card cannot draw (a bound missing, or min not below max) is still listed and keeps its number; open it
+  in the editor and draw a rectangle to replace it.
 - On the map a software zone is a thin solid outline with a rounded name tag; while someone is in it the zone is shaded
-  and the tag turns solid, with the count. The rows list each zone with its count and, while occupied, whether people in
-  it are moving or still (`software_zone_N_occupancy`, `_count`, `_activity`).
-- Reduced view: `text.<prefix>_software_zone_N_config`, `binary_sensor.<prefix>_software_zone_N_occupancy`,
-  `sensor.<prefix>_software_zone_N_count` and `sensor.<prefix>_software_zone_N_activity`.
+  and the tag turns solid, with the count.
+- Reduced view: `binary_sensor.<prefix>_software_zone_N_occupancy` and `sensor.<prefix>_software_zone_N_count`, listed
+  with their counts; there are no rectangles to draw.
 
 ### A dot's popover
 
 In the live view, clicking a dot (not while editing) opens a popover next to it. Clicking anywhere else, or Escape,
 closes it.
 
-- **Forget this target** sends `{"remove_target": <id>}`: the sensor drops the target, which suits a ghost (a real person
-  is found again within a second or two). It counts as done when the next message no longer has that id; after 8 s
-  without that it says the sensor still reports it. If Zigbee2MQTT refuses the command, its error is shown in the
-  popover.
 - **Ignore this spot** opens the Interference layer with the 2 × 2 cells around the dot (the 1 × 1 m block centred on
   the nearest grid corner) added to the draft. Nothing is written until **Save**.
 
@@ -212,11 +217,12 @@ editor. Only settings whose key is in the device's state are shown:
 | Detection | `presence_sensitivity` (low/medium/high), `absence_timeout` (0-300 s), `proximity_distance` (far/medium/near), `detection_direction` (omnidirectional/left_right), `coordinate_reverse` (disabled/enabled/auto), `human_count_enabled` |
 | AI | `ai_high_precision`, `ai_adaptive_sensitivity`, `ai_entry_exit_recognition`, `ai_interference_recognition` (ON/OFF) |
 | Mounting | `installation_mode` (wall/ceiling), `side_installation` (wall/left_corner/right_corner), `installation_height` (mm) |
-| Map | `forget_still_targets` (0-240 min, 0 = off); kept by the converter, not the sensor |
+| Map | `forget_still_targets` (0-240 min, 0 = off; earlier test builds of the converter only) |
 
 **Learn the empty room** sends `{"spatial_learning": "start"}` (after a confirmation: the room must be empty). The
 converter publishes no progress, so the start counts as sent when Zigbee2MQTT logs no error within 5 s.
-`restore_status` / `restore_error` are shown read-only when the device publishes them.
+`restore_status` / `restore_error` (earlier test builds of the converter only) are shown read-only when the device
+publishes them.
 
 ### Zoom and pan
 
@@ -240,13 +246,14 @@ python3 -m http.server 8765 --bind 127.0.0.1          # then open:
 | `edit` | the sensor's zones: create, reshape, settings, errors, delete |
 | `areas` | monitored area, entrances, interference |
 | `zones` (with `&config=study&fixtures=no-zones&frame=6`) | a sensor that never had a zone |
-| `software` | software zones: draw, name, create, rename, errors, delete, turned zones, reduced view |
+| `software` | software zones: draw, create, change, errors, delete, renumbering, a change made elsewhere, reduced view |
 | `settings` | the settings panel, room learning, restore status |
-| `dot` | the dot popover: forget, ignore this spot, errors |
+| `dot` | the dot popover: ignore this spot, no forget |
 | `view` | wheel, drag, pinch, double-click, Fit, ceiling framing, a leftover `map_rotation` ignored |
 | `reduced` | the reduced view reading positions from the `targets` entity (Python text, cut at 255 characters) |
 
-`&software=1` makes the fake device publish software zones (`=demo` adds two); `&stay=software|settings|pop|zoom|ceiling`
+`&software=1` makes the fake Zigbee2MQTT publish `bridge/info` with the device's options (no software zones; `=demo`
+adds two); `&stay=software|settings|pop|zoom|ceiling`
 leaves that view open after its scenario, for a screenshot.
 
 Headless: `chrome --headless=new --user-data-dir=<fresh dir> --virtual-time-budget=60000 --dump-dom "<harness URL>"`

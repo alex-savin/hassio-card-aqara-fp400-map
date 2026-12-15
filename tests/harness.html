@@ -25,7 +25,7 @@
 //                    (lounge only: it relies on the lounge's zones)
 //   ?config=NAME     card config from examples/NAME.json (default lounge)
 //   ?fixtures=NAME   messages from fixtures/NAME.json (default payloads, the lounge's)
-//   ?software=1      the device publishes software zones (its software_zones option on); =demo adds two zones
+//   ?software=1      Zigbee2MQTT's bridge/info carries the device's options (software_zones, empty); =demo adds two zones
 //   ?scenario=software|settings|dot|view   the 0.4.0 features (lounge); view drops the room and the rotation
 //   ?scenario=zones&config=study&fixtures=no-zones   a sensor that never had a zone
 //   ?scenario=reduced   the reduced view takes positions from the targets entity, shown the way Home Assistant does
@@ -69,15 +69,11 @@ function statesFrom(p) {
         states[`binary_sensor.${DEVICE}_occupancy_${n}`] = s(p[`occupancy_${n}`] ? "on" : "off");
         states[`sensor.${DEVICE}_human_count_${n}`] = s(p[`human_count_${n}`]);
     }
-    // Software zones (the device's software_zones option on): Home Assistant shows null as unknown.
-    for (let n = 1; n <= 8; n++) {
-        const config = p[`software_zone_${n}_config`];
-        if (config === undefined) continue;
+    // Software zones: Zigbee2MQTT exposes two entities per zone of the option (removed zones' entities go away).
+    for (let n = 1; n <= (softZones?.length || 0); n++) {
         const occupied = p[`software_zone_${n}_occupancy`];
-        states[`text.${DEVICE}_software_zone_${n}_config`] = s(config);
         states[`binary_sensor.${DEVICE}_software_zone_${n}_occupancy`] = s(occupied == null ? "unknown" : occupied ? "on" : "off");
         states[`sensor.${DEVICE}_software_zone_${n}_count`] = s(p[`software_zone_${n}_count`] ?? "unknown");
-        states[`sensor.${DEVICE}_software_zone_${n}_activity`] = s(p[`software_zone_${n}_activity`] ?? "unknown");
     }
     if (p.installation_mode) states[`select.${DEVICE}_installation_mode`] = s(p.installation_mode);
     // An entity an older converter left behind; the card must ignore it.
@@ -87,40 +83,66 @@ function statesFrom(p) {
 
 /* ── Fake MQTT: listeners per topic, and a fake Zigbee2MQTT applying `/set` the way the real one does ── */
 const listeners = new Map(); // topic → Set(callback)
+const retained = new Map(); // topic → payload, sent to each new subscriber as the broker does
 const published = [];
 let current = structuredClone(fixtures[start].payload);
 window.__failNext = null; // a message for the next write to fail with
-function emit(topic, payload) {
-    for (const cb of [...(listeners.get(topic) || [])]) cb({topic, payload: JSON.stringify(payload), qos: 0, retain: false});
+function emit(topic, payload, retain = false) {
+    if (retain) retained.set(topic, payload);
+    for (const cb of [...(listeners.get(topic) || [])]) cb({topic, payload: JSON.stringify(payload), qos: 0, retain});
 }
 // Values Zigbee2MQTT learned from a `/get` stay in its state, so every later message carries them.
 const sticky = {};
-/** The device's state as Zigbee2MQTT publishes it; software zones follow the targets, as the converter works them out. */
+// The device's software_zones option (null: this run has no bridge/info). The converter's zone keys stay in
+// Zigbee2MQTT's state after a zone is removed, as they do in the real one.
+let softZones = null;
+const softKeys = {};
+/** The device's state as Zigbee2MQTT publishes it; software zones follow the targets, as the converter counts them. */
 function fullState() {
     const state = {...current, ...sticky};
-    for (let n = 1; n <= 8; n++) {
-        const key = `software_zone_${n}_config`;
-        if (!(key in state)) continue;
-        const zone = parseSoftwareZone(state[key]);
-        const inside = zone && Array.isArray(state.targets) ? state.targets.filter((t) => inSoftwareZone(t, zone)) : [];
-        Object.assign(state, {
-            [`software_zone_${n}_available`]: Boolean(zone),
-            [`software_zone_${n}_occupancy`]: zone ? inside.length > 0 : null,
-            [`software_zone_${n}_count`]: zone ? inside.length : null,
-            [`software_zone_${n}_activity`]: zone && inside.length ? (inside.some((t) => t.speed) ? "moving" : "still") : null,
-        });
-    }
-    return state;
+    (softZones || []).forEach((raw, i) => {
+        const zone = parseSoftwareZone(raw);
+        const inside = zone && Array.isArray(state.targets) ? state.targets.filter((t) => inSoftwareZone(t, zone)).length : 0;
+        Object.assign(softKeys, {[`software_zone_${i + 1}_occupancy`]: inside > 0, [`software_zone_${i + 1}_count`]: inside});
+    });
+    return {...state, ...softKeys};
 }
 function emitState() {
     emit(config.topic, fullState());
 }
+/** bridge/info as Zigbee2MQTT publishes it (retained), cut down to the device's own options. */
+function emitInfo() {
+    const options = {friendly_name: NAME, tracking: true, software_zones: structuredClone(softZones)};
+    emit(`${BASE}/bridge/info`, {version: "2.14.5", config: {devices: {"0x54ef4410000000aa": options, "0x54ef4410000000bb": {friendly_name: "other", software_zones: [{x_min: 0, x_max: 1, y_min: 0, y_max: 1}]}}}}, true);
+}
 if (params.has("software") || scenario === "software" || scenario === "dot") {
-    for (let n = 1; n <= 8; n++) sticky[`software_zone_${n}_config`] = "clear";
+    softZones = [];
     if (params.get("software") === "demo") {
-        sticky.software_zone_1_config = JSON.stringify({name: "Dining", x_min: 20, x_max: 140, y_min: 30, y_max: 160, absence_timeout: 3});
-        sticky.software_zone_2_config = JSON.stringify({name: "Walkway", x_min: -60, x_max: 40, y_min: 200, y_max: 380, absence_timeout: 3, rotation: 20});
+        softZones = [
+            {x_min: 20, x_max: 140, y_min: 30, y_max: 160},
+            {x_min: -60, x_max: 40, y_min: 200, y_max: 380},
+        ];
     }
+    emitInfo();
+}
+if (scenario === "software") config.software_zones = {1: "Desk", 2: "Nook"};
+/** A change of the device's options (bridge/request/device/options), answered the way Zigbee2MQTT answers it. */
+async function fakeOptions(request) {
+    await wait(150);
+    const answer = (body) => emit(`${BASE}/bridge/response/device/options`, {...body, transaction: request.transaction});
+    if (window.__failNext) {
+        const error = window.__failNext;
+        window.__failNext = null;
+        return answer({data: {}, status: "error", error});
+    }
+    if (request.id !== NAME) return answer({data: {}, status: "error", error: `Device '${request.id}' does not exist`});
+    const from = {software_zones: structuredClone(softZones)};
+    // A list replaces the one there (no merging by index), and bridge/info comes before the answer.
+    softZones = structuredClone(request.options.software_zones);
+    emitInfo();
+    await wait(30);
+    answer({data: {from, to: {software_zones: structuredClone(softZones)}, id: request.id, restart_required: false}, status: "ok"});
+    emitState();
 }
 // Kept by the converter; restore_status as the converter may publish it.
 if (scenario === "settings" || scenario === "view") Object.assign(sticky, {forget_still_targets: 0, restore_status: "ok", restore_error: ""});
@@ -146,21 +168,7 @@ async function fakeZ2m(payload) {
         return fail(reason);
     }
     const next = structuredClone(current);
-    if (/^software_zone_\d_config$/.test(key)) {
-        // The converter keeps the zones itself and publishes all eight again, each zone as JSON.stringify of what it parsed.
-        if (!(key in sticky)) return fail("Turn on the software_zones option first");
-        const zone = parseSoftwareZone(payload[key]);
-        if (zone === undefined) return fail("A software zone is an object with name, x_min, x_max, y_min and y_max, or clear");
-        sticky[key] = zone ? JSON.stringify(zone) : "clear";
-        return emitState();
-    }
-    if ("remove_target" in payload) {
-        // No state comes back: the sensor drops the target, and the next position report goes without it.
-        if (!Array.isArray(current.targets)) return fail("remove_target needs the tracking option");
-        next.targets = next.targets.filter((t) => t.id !== payload.remove_target);
-        next.target_count = next.targets.length;
-        next.targets_xy = next.targets.map((t) => `${t.id}:${t.x}:${t.y}`).join(";") || "none";
-    } else if ("spatial_learning" in payload) {
+    if ("spatial_learning" in payload) {
         // A command with no state: nothing is published.
         return;
     } else if (payload.native_zone) {
@@ -199,6 +207,7 @@ function makeCard(label, {admin, dark}) {
                 if (!admin) throw {code: "unauthorized", message: "Unauthorized"};
                 if (!listeners.has(msg.topic)) listeners.set(msg.topic, new Set());
                 listeners.get(msg.topic).add(cb);
+                if (retained.has(msg.topic)) setTimeout(() => cb({topic: msg.topic, payload: JSON.stringify(retained.get(msg.topic)), qos: 0, retain: true}), 10);
                 return () => listeners.get(msg.topic).delete(cb);
             },
         },
@@ -206,6 +215,7 @@ function makeCard(label, {admin, dark}) {
             published.push({domain, service, ...data});
             if (domain === "mqtt" && service === "publish" && data.topic === `${config.topic}/set`) fakeZ2m(JSON.parse(data.payload));
             if (domain === "mqtt" && service === "publish" && data.topic === `${config.topic}/get`) fakeGet(JSON.parse(data.payload));
+            if (domain === "mqtt" && service === "publish" && data.topic === `${BASE}/bridge/request/device/options`) fakeOptions(JSON.parse(data.payload));
         },
     };
     card.hass = hass;
@@ -491,71 +501,91 @@ async function reducedScenario(card) {
 async function softwareScenario(card) {
     const t = kit(card);
     const {check, $, click} = t;
+    let asked = "";
+    window.confirm = (text) => {
+        asked = text;
+        return true;
+    };
+    const requests = () => published.filter((p) => p.topic === `${BASE}/bridge/request/device/options`).map((p) => JSON.parse(p.payload));
+    const rect = (z) => [z.x_min, z.x_max, z.y_min, z.y_max].join();
     await wait(200);
     click('.actions [data-action="open"]');
-    check("Software zones is an editor layer when the device publishes them", Boolean($('[data-action="layer"][data-layer="software"]')) && t.root.querySelectorAll('.editor [data-action="layer"]').length === 5);
+    check("Software zones is an editor layer once bridge/info has the device's options", Boolean($('[data-action="layer"][data-layer="software"]')) && t.root.querySelectorAll('.editor [data-action="layer"]').length === 5);
     click('[data-action="layer"][data-layer="software"]');
     check("Without zones it opens a new zone 1, nothing to save yet", card._edit.layer === "software" && card._edit.id === 1 && card._edit.isNew && $('[data-action="save"]').disabled);
+    check("No name or timeout fields: the option holds rectangles only", !$('.editor input'));
     t.drag(t.at(83, 122), t.at(183, 228));
     check("Dragging draws a rectangle in 10 cm steps", JSON.stringify(card._edit.sz) === JSON.stringify({x_min: 80, x_max: 180, y_min: 120, y_max: 230}), JSON.stringify(card._edit.sz));
     check("The draft is drawn on the map", card._el.edit.querySelectorAll(".drafto").length === 1);
-    t.input('input[data-sz="name"]', "Desk");
-    check("Typing the name keeps the field focused", t.root.activeElement?.dataset.focus === "sz-name" && card._edit.name === "Desk" && /Desk \(new\)/.test($(".zones-bar").textContent));
-    t.input('input[data-sz="timeout"]', "500");
-    check("An absence timeout over 300 s cannot be saved", $('[data-action="save"]').disabled && /0 to 300/.test($(".editor").textContent));
-    t.input('input[data-sz="timeout"]', "5");
+    check("The new zone takes its name from the card's software_zones", /Desk \(new\)/.test($(".zones-bar").textContent), $(".zones-bar").textContent);
     click('[data-action="save"]');
     check("Saving shows progress and locks the editor", /Creating Desk/.test(t.msg()) && $('[data-action="close"]').disabled, t.msg());
     await wait(400);
-    const desk = {name: "Desk", x_min: 80, x_max: 180, y_min: 120, y_max: 230, absence_timeout: 5};
-    check("Create sends software_zone_1_config as a JSON string", t.sets().at(-1).software_zone_1_config === JSON.stringify(desk), JSON.stringify(t.sets().at(-1)));
-    check("…confirmed when the published zone is the one sent", /Desk created/.test(t.msg()) && !card._edit.isNew && card._edit.id === 1, t.msg());
+    const desk = {x_min: 80, x_max: 180, y_min: 120, y_max: 230};
+    const first = requests().at(-1);
+    check(
+        "Create writes the whole option through the bridge, with a transaction",
+        first?.id === NAME && JSON.stringify(first.options) === JSON.stringify({software_zones: [desk]}) && /^fp400-map-card-/.test(first.transaction) && t.sets().every((p) => !("software_zones" in p)),
+        JSON.stringify(first),
+    );
+    check("…confirmed by Zigbee2MQTT's answer", /Desk created/.test(t.msg()) && !card._edit.isNew && card._edit.id === 1, t.msg());
 
     click('[data-action="soft-new"]');
-    check("+ New takes the lowest free slot", card._edit.id === 2 && card._edit.isNew);
+    check("+ New adds zone 2 at the end of the list", card._edit.id === 2 && card._edit.isNew);
     t.drag(t.at(-140, 260), t.at(-60, 370));
-    t.input('input[data-sz="name"]', "Nook");
     click('[data-action="save"]');
     await wait(400);
-    check("A second zone is created", JSON.parse(sticky.software_zone_2_config).name === "Nook" && /Nook created/.test(t.msg()), t.msg());
-    window.__failNext = "A software zone's name must be 1 to 32 characters";
-    t.input('input[data-sz="name"]', "Reading nook");
+    check("A second zone is created after the first", softZones.length === 2 && rect(softZones[0]) === rect(desk) && /Nook created/.test(t.msg()), t.msg());
+    window.__failNext = "Invalid options";
+    t.drag(t.at(-140, 260), t.at(-40, 390));
+    const moved = JSON.stringify(card._edit.sz);
     click('[data-action="save"]');
     await wait(400);
-    check("A Zigbee2MQTT error is shown and the draft kept", /Not applied: A software zone's name/.test(t.msg()) && card._edit.name === "Reading nook" && !$('[data-action="save"]').disabled, t.msg());
+    check("Zigbee2MQTT's error is shown and the draft kept", /Not applied: Invalid options/.test(t.msg()) && JSON.stringify(card._edit.sz) === moved && !$('[data-action="save"]').disabled, t.msg());
     click('[data-action="save"]');
     await wait(400);
-    check("Saving again renames it", JSON.parse(sticky.software_zone_2_config).name === "Reading nook" && /Reading nook saved/.test(t.msg()), t.msg());
+    check("Saving again changes only that zone", softZones.length === 2 && rect(softZones[0]) === rect(desk) && rect(softZones[1]) === "-140,-40,260,390" && /Nook saved/.test(t.msg()), t.msg());
     click('[data-action="delete"]');
     await wait(400);
-    check("Delete sends clear and is confirmed", t.sets().at(-1).software_zone_2_config === "clear" && sticky.software_zone_2_config === "clear" && /removed/.test(t.msg()) && card._edit.id === 1, t.msg());
+    check("Deleting the last zone asks without a renumbering warning", /^Remove Nook\?$/.test(asked), asked);
+    check("…writes the list without it and opens zone 1", softZones.length === 1 && rect(softZones[0]) === rect(desk) && /Nook removed/.test(t.msg()) && card._edit.id === 1, t.msg());
     click('[data-action="close"]');
 
-    const drawn = t.root.querySelectorAll(".soft .sz");
-    check("The zone is drawn on the map, filled while someone is in it", drawn.length === 1 && drawn[0].classList.contains("occ") && /Desk · 1/.test(drawn[0].textContent), drawn[0]?.textContent);
-    check("…and listed with its count and activity", /Software zones● Desk · 1 · (moving|still)/.test($(".rows").textContent), $(".rows").textContent);
-    check("…and in the legend", /software zone/.test($(".legend").textContent));
-    sticky.software_zone_3_config = JSON.stringify({name: "Walkway", x_min: -60, x_max: 40, y_min: 200, y_max: 380, absence_timeout: 3, rotation: 20});
+    // Someone at the desk, whatever frame the replay stopped at.
+    current = {...current, targets: [{id: 2, x: 120, y: 170, zone: 0, speed: 0}], target_count: 1};
     emitState();
     await wait(50);
-    const walkway = [...t.root.querySelectorAll(".soft .sz")].find((g) => /Walkway/.test(g.textContent));
-    const pts = (walkway?.querySelector("polygon.so")?.getAttribute("points") || "").split(" ").map((p) => p.split(",").map(Number));
-    const expected = [[-60, 200], [40, 200], [40, 380], [-60, 380]].map(([x, y]) => {
-        const a = (20 * Math.PI) / 180;
-        return card._T(x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a));
-    });
-    check("A turned zone is drawn turned", pts.length === 4 && pts.every((p, i) => Math.hypot(p[0] - expected[i][0], p[1] - expected[i][1]) < 0.2), JSON.stringify(pts));
+    const drawn = t.root.querySelectorAll(".soft .sz");
+    check("The zone is drawn on the map, filled while someone is in it", drawn.length === 1 && drawn[0].classList.contains("occ") && /Desk · 1/.test(drawn[0].textContent), drawn[0]?.textContent);
+    check("…and listed with its count; the removed zone's keys left in the state are not a zone", /Software zones● Desk · 1/.test($(".rows").textContent) && !/Nook/.test($(".rows").textContent) && "software_zone_2_count" in fullState(), $(".rows").textContent);
+    check("…and in the legend", /software zone/.test($(".legend").textContent));
     for (const c of cards) if (!c.admin) c.card.hass = {...c.hass, states: statesFrom(fullState())};
     await wait(50);
-    check("The reduced view draws them from their entities", cards[2].card.shadowRoot.querySelectorAll(".soft .sz").length === 2 && /Desk/.test(cards[2].card.shadowRoot.querySelector(".rows").textContent));
+    const reduced = cards[2].card.shadowRoot;
+    check("The reduced view lists them from their entities, without outlines", reduced.querySelectorAll(".soft .sz").length === 0 && /Software zones● Desk · 1/.test(reduced.querySelector(".rows").textContent), reduced.querySelector(".rows").textContent);
+
+    // Someone else changes the option (Zigbee2MQTT's frontend): three zones, the second one not drawable.
+    softZones = [desk, {x_min: 0}, {x_min: -200, x_max: -100, y_min: 400, y_max: 500}];
+    emitInfo();
+    emitState();
+    await wait(50);
+    check("A change made elsewhere shows at once; a zone without a usable rectangle is listed, not drawn", t.root.querySelectorAll(".soft .sz").length === 2 && /○ Nook · 0/.test($(".rows").textContent), $(".rows").textContent);
+    click('.actions [data-action="open"]');
+    click('[data-action="layer"][data-layer="software"]');
+    click('[data-action="soft-select"][data-id="2"]');
+    check("…and opens in the editor with a note", card._edit.id === 2 && !card._edit.sz && /without a rectangle the card can draw/.test($(".editor").textContent));
+    click('[data-action="soft-select"][data-id="1"]');
+    click('[data-action="delete"]');
+    await wait(400);
+    check("Deleting a zone before others warns that they move up one number", /move up one number/.test(asked), asked);
+    check("…and keeps the others' entries as they were", softZones.length === 2 && JSON.stringify(softZones[0]) === JSON.stringify({x_min: 0}) && rect(softZones[1]) === "-200,-100,400,500", JSON.stringify(softZones));
+    click('[data-action="close"]');
     t.report();
     if (params.get("stay") === "software") {
         click('.actions [data-action="open"]');
         click('[data-action="layer"][data-layer="software"]');
         click('[data-action="soft-new"]');
         t.drag(t.at(-140, 380), t.at(-60, 480));
-        t.input('input[data-sz="name"]', "Plant");
-        $('input[data-sz="name"]').blur();
     }
 }
 
@@ -644,24 +674,11 @@ async function dotScenario(card) {
     click('[data-action="close"]');
 
     t.tap(t.dot(target.id));
-    click('.pop [data-action="forget"]');
-    check("Forget locks the popover while it waits", $('.pop [data-action="forget"]').disabled && /Asking the sensor to forget/.test(t.msg(".pop .msg")));
-    await wait(400);
-    check("Forget sends remove_target with the dot's id", JSON.stringify(t.sets().at(-1)) === JSON.stringify({remove_target: target.id}));
-    check("…confirmed when the sensor stops reporting it", new RegExp(`Target ${target.id} forgotten`).test(t.msg(".pop .msg")) && !card._snap.targets.some((x) => x.id === target.id) && /No longer reported/.test(pop.textContent), t.msg(".pop .msg"));
-    t.tap(t.at(-150, 60));
-    current = {...current, targets: [{id: 2, x: -60, y: 300, zone: 0, speed: 0}, {id: 3, x: 80, y: 420, zone: 0, speed: 12}], target_count: 2};
-    emitState();
-    await wait(50);
-    window.__failNext = "The sensor did not accept removing target 2 (status 135)";
-    t.tap(t.dot(2));
-    click('.pop [data-action="forget"]');
-    await wait(400);
-    check("An error is shown in the popover", /Not applied: The sensor did not accept removing target 2/.test(t.msg(".pop .msg")) && !$('.pop [data-action="forget"]').disabled, t.msg(".pop .msg"));
+    check("The popover offers no Forget: the converter has no command for it", !$('.pop [data-action="forget"]') && Boolean($('.pop [data-action="ignore"]')), pop.textContent);
     document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
     check("Escape closes it", pop.hidden);
     t.report();
-    if (params.get("stay") === "pop") t.tap(t.dot(3));
+    if (params.get("stay") === "pop") t.tap(t.dot(target.id));
 }
 
 async function viewScenario(card) {

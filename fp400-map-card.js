@@ -7,10 +7,11 @@
  * - Admin users: the card listens to the device's Zigbee2MQTT topic through Home Assistant's websocket
  *   (`mqtt/subscribe`, admin-only in Home Assistant). Every message is the device's full state, so the card
  *   gets every target (id, x, y, zone), the masks and the zones. Positions reach the browser only: they are
- *   never Home Assistant states, so they never reach the recorder.
+ *   never Home Assistant states, so they never reach the recorder. The software zones' rectangles are a device
+ *   option, not state: the card reads them from Zigbee2MQTT's retained `<base>/bridge/info`.
  * - Everyone else (or when `topic` is not set, or the subscription fails): the reduced view, read from the
  *   device's Home Assistant entities: `targets` (or `targets_xy` from older converters), the three mask text
- *   entities, presence, counts and zone occupancy. Zone outlines are not available there.
+ *   entities, presence, counts and zone occupancy. Zone and software zone outlines are not available there.
  *
  * Frame: the sensor's own, in cm — x across (column 0 of the grid is x = +350..+400), y = distance out from the
  * sensor. `room.outline_mm` / `room.features` are in the same frame, in mm.
@@ -18,12 +19,12 @@
  * settings, not the device's. Wheel or pinch zooms, dragging pans.
  *
  * Admins in the live view also get: the area and zone editor (native zones, software zones, the three areas), a popover
- * on each dot (forget the target, ignore the spot), and a settings panel for the device's options.
+ * on each dot (ignore the spot it is on), and a settings panel for the device's options.
  *
  * This file shares no code or state with any other card.
  */
 
-export const VERSION = "0.6.0";
+export const VERSION = "0.7.0";
 const TAG = "fp400-map-card";
 
 /** The sensor holds up to 8 zones, each carried by one of endpoints 3-10 (`zone_id_N` tells which). */
@@ -179,89 +180,77 @@ export function roomCells(outline) {
     return bits;
 }
 
-/* ── Software zones (computed by the converter from positions) ─────────────────────────────────────────── */
+/* ── Software zones (worked out by Zigbee2MQTT from the positions) ─────────────────────────────────────────
+ * The device's `software_zones` option: a list of rectangles {x_min, x_max, y_min, y_max} in the sensor's centimetres.
+ * Zone N is entry N - 1 of the list; the converter publishes `software_zone_N_occupancy` and `software_zone_N_count`.
+ * The option is not in the device's state: Zigbee2MQTT's retained `bridge/info` carries it (`config.devices`). */
 
-export const SOFTWARE_ZONES = 8;
+/** The most software zones the card lists from Home Assistant entities or lets you create (the converter has no limit). */
+export const MAX_SOFTWARE_ZONES = 16;
 
 /**
- * A software zone's configuration, as `software_zone_N_config` carries it: a JSON object {name, x_min, x_max, y_min,
- * y_max, absence_timeout, rotation?} in the sensor's centimetres, or "clear". Returns the zone, null for "clear" (or an
- * empty value), and undefined for anything that is not a valid zone.
+ * One entry of the `software_zones` option as a rectangle, or null when the card cannot draw it (a bound missing or not
+ * a number, or min not below max). Such an entry still holds its place, so the zones after it keep their numbers.
  */
-export function parseSoftwareZone(value) {
-    if (value == null) return null;
-    let z = value;
-    if (typeof value === "string") {
-        const s = value.trim();
-        if (s === "" || s === "clear") return null;
-        try {
-            z = JSON.parse(s);
-        } catch {
-            return undefined;
-        }
-    }
-    if (!z || typeof z !== "object" || Array.isArray(z)) return undefined;
-    // The same rules as the converter's (fp400ParseSoftwareZone): numbers only, name 1-32 characters.
-    const name = z.name ?? "Zone";
-    if (typeof name !== "string" || !name.trim() || name.length > 32) return undefined;
-    const zone = {name, x_min: z.x_min, x_max: z.x_max, y_min: z.y_min, y_max: z.y_max, absence_timeout: z.absence_timeout ?? 3};
-    for (const k of ["x_min", "x_max", "y_min", "y_max"]) if (typeof zone[k] !== "number" || !Number.isFinite(zone[k]) || Math.abs(zone[k]) > 2000) return undefined;
-    if (zone.x_min >= zone.x_max || zone.y_min >= zone.y_max) return undefined;
-    if (!Number.isInteger(zone.absence_timeout) || zone.absence_timeout < 0 || zone.absence_timeout > 300) return undefined;
-    const rotation = z.rotation ?? 0;
-    if (typeof rotation !== "number" || !Number.isFinite(rotation) || Math.abs(rotation) > 180) return undefined;
-    if (rotation) zone.rotation = rotation;
-    return zone;
+export function parseSoftwareZone(z) {
+    if (!z || typeof z !== "object" || Array.isArray(z)) return null;
+    const zone = {x_min: z.x_min, x_max: z.x_max, y_min: z.y_min, y_max: z.y_max};
+    for (const v of Object.values(zone)) if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    return zone.x_min < zone.x_max && zone.y_min < zone.y_max ? zone : null;
 }
 
-/** Whether a target (cm, sensor frame) is in a software zone: a turned zone looks at it from its own frame. */
+/** The `software_zones` option as the card's list (zone N at index N - 1); anything but a list means no zones. */
+export function parseSoftwareZones(value) {
+    return Array.isArray(value) ? value.map(parseSoftwareZone) : [];
+}
+
+/** Whether a target (cm, sensor frame) is in a software zone, as the converter counts it: lower bounds in, upper out. */
 export function inSoftwareZone(t, z) {
-    let {x, y} = t;
-    if (z.rotation) {
-        const a = (-z.rotation * Math.PI) / 180;
-        const c = Math.cos(a);
-        const s = Math.sin(a);
-        [x, y] = [x * c - y * s, x * s + y * c];
-    }
-    return x >= z.x_min && x < z.x_max && y >= z.y_min && y < z.y_max;
+    return t.x >= z.x_min && t.x < z.x_max && t.y >= z.y_min && t.y < z.y_max;
 }
 
-/** The zone's four corners in the sensor frame (cm): its rectangle turned back by its rotation. */
+/** The zone's four corners in the sensor frame (cm). */
 export function softwareZoneCorners(z) {
-    const a = ((z.rotation || 0) * Math.PI) / 180;
-    const c = Math.cos(a);
-    const s = Math.sin(a);
     return [
         [z.x_min, z.y_min],
         [z.x_max, z.y_min],
         [z.x_max, z.y_max],
         [z.x_min, z.y_max],
-    ].map(([x, y]) => [x * c - y * s, x * s + y * c]);
+    ];
 }
 
-/** Two zone configurations are the same zone (as sent and as published back). */
-export function sameSoftwareZone(a, b) {
-    if (!a || !b) return a === b;
-    const key = (z) => JSON.stringify([z.name, z.x_min, z.x_max, z.y_min, z.y_max, z.absence_timeout, z.rotation || 0]);
+/** Two `software_zones` lists hold the same rectangles in the same order (key order does not matter). */
+export function sameSoftwareZones(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b)) return false;
+    const key = (list) => JSON.stringify(list.map((z) => (z && typeof z === "object" ? [z.x_min, z.x_max, z.y_min, z.y_max] : null)));
     return key(a) === key(b);
 }
 
-/** Software zones from a Zigbee2MQTT message; null when the device has none (its `software_zones` option is off). */
-function softwareZonesFromPayload(p) {
-    const out = [];
-    for (let n = 1; n <= SOFTWARE_ZONES; n++) {
-        const key = `software_zone_${n}_config`;
-        if (!(key in p)) continue;
-        out.push({
-            id: n,
-            config: parseSoftwareZone(p[key]),
-            occupied: boolOrNull(p[`software_zone_${n}_occupancy`]),
-            count: numberOrNull(p[`software_zone_${n}_count`]),
-            activity: typeof p[`software_zone_${n}_activity`] === "string" ? p[`software_zone_${n}_activity`] : null,
-            available: p[`software_zone_${n}_available`] === true,
-        });
-    }
-    return out.length ? out : null;
+/**
+ * The device's options from Zigbee2MQTT's `bridge/info` (`config.devices`, keyed by IEEE address), found by the
+ * device's friendly name or its address; null when it is not there.
+ */
+export function deviceOptionsFromInfo(info, device) {
+    const devices = info?.config?.devices;
+    if (!devices || typeof devices !== "object" || !device) return null;
+    const own = devices[device];
+    if (own && typeof own === "object") return own;
+    return Object.values(devices).find((d) => d && typeof d === "object" && d.friendly_name === device) || null;
+}
+
+/**
+ * The software zones for a snapshot: the option's list (null while it is not known) with each zone's occupancy and count
+ * from the device's message. Keys past the end of the list stay in Zigbee2MQTT's state after a zone is removed; they
+ * are ignored.
+ */
+export function softwareZonesFrom(list, p = {}) {
+    if (!Array.isArray(list)) return null;
+    return list.map((config, i) => ({
+        id: i + 1,
+        config,
+        occupied: boolOrNull(p[`software_zone_${i + 1}_occupancy`]),
+        count: numberOrNull(p[`software_zone_${i + 1}_count`]),
+    }));
 }
 
 /** A value rounded to a grid step (cm). */
@@ -395,9 +384,10 @@ const zoneOfEndpoint = (v) => (Number.isInteger(v) && v >= 1 && v <= MAX_ZONES ?
  * One snapshot of everything the card draws, from a Zigbee2MQTT device message. Zone state and settings are published
  * per endpoint (`occupancy_N`, `human_count_N`, `presence_sensitivity_N`, `absence_timeout_N`, N = 3..10) and keyed
  * here by the zone the endpoint carries. Endpoints without a zone answer too (firmware 63), so only the zone list tells
- * which zones exist.
+ * which zones exist. `softwareZones` is the device's `software_zones` option as parseSoftwareZones gives it (from
+ * bridge/info), or null while it is not known.
  */
-export function snapshotFromPayload(p) {
+export function snapshotFromPayload(p, softwareZones = null) {
     const zoneState = {};
     const zoneSettings = {};
     const zoneEndpoints = {};
@@ -422,7 +412,7 @@ export function snapshotFromPayload(p) {
         zoneState,
         zoneSettings,
         zoneEndpoints,
-        softwareZones: softwareZonesFromPayload(p),
+        softwareZones: softwareZonesFrom(softwareZones, p),
         settings: Object.fromEntries(SETTING_KEYS.filter((k) => k in p).map((k) => [k, p[k]])),
         restore: "restore_status" in p ? {status: p.restore_status ?? null, error: p.restore_error ?? ""} : null,
     };
@@ -446,10 +436,9 @@ export function entityIds(prefix, overrides = {}) {
         zone_id: (n) => `sensor.${p}_zone_id_${n}`,
         zone_occupancy: (n) => `binary_sensor.${p}_occupancy_${n}`,
         zone_count: (n) => `sensor.${p}_human_count_${n}`,
-        software_config: (n) => `text.${p}_software_zone_${n}_config`,
+        // Per software zone, N = 1, 2, … in the order of the device's software_zones option.
         software_occupancy: (n) => `binary_sensor.${p}_software_zone_${n}_occupancy`,
         software_count: (n) => `sensor.${p}_software_zone_${n}_count`,
-        software_activity: (n) => `sensor.${p}_software_zone_${n}_activity`,
     };
     for (const [k, v] of Object.entries(overrides || {})) if (typeof v === "string" && typeof ids[k] === "string") ids[k] = v;
     return ids;
@@ -483,20 +472,10 @@ export function snapshotFromStates(states, ids) {
     const xyEntity = states[ids.targets_xy];
     const targets = listTargets ?? (xyEntity ? parseTargetsXy(xyEntity.state) : null);
     const cut = listTargets !== null && targetsTextCut(listEntity.state);
-    // Software zones whose configuration entity exists (the device's software_zones option is on).
+    // Software zones: one per occupancy entity, from zone 1 on. Home Assistant has their state, not their rectangles.
     const softwareZones = [];
-    for (let n = 1; n <= SOFTWARE_ZONES; n++) {
-        const config = states[ids.software_config(n)];
-        if (!config) continue;
-        const activity = value(ids.software_activity(n));
-        softwareZones.push({
-            id: n,
-            config: parseSoftwareZone(config.state === "unknown" || config.state === "unavailable" ? null : config.state),
-            occupied: onOff(ids.software_occupancy(n)),
-            count: num(ids.software_count(n)),
-            activity: activity === "moving" || activity === "still" ? activity : null,
-            available: onOff(ids.software_occupancy(n)) !== null,
-        });
+    for (let n = 1; n <= MAX_SOFTWARE_ZONES && states[ids.software_occupancy(n)]; n++) {
+        softwareZones.push({id: n, config: null, occupied: onOff(ids.software_occupancy(n)), count: num(ids.software_count(n))});
     }
     const settings = {};
     if (value(ids.installation_mode) !== null) settings.installation_mode = value(ids.installation_mode);
@@ -550,8 +529,12 @@ export function normalizeConfig(raw) {
         const name = f.name == null ? "" : String(f.name);
         return {type, name, closed, label: f.label !== false && name !== "", pts: points(f.points_mm, closed ? 3 : 2, `room.features[${i}].points_mm`)};
     });
-    const zones = {};
-    for (const [k, v] of Object.entries(raw.zones || {})) if (/^\d+$/.test(k)) zones[k] = String(v);
+    const names = (map) => {
+        const out = {};
+        for (const [k, v] of Object.entries(map || {})) if (/^\d+$/.test(k)) out[k] = String(v);
+        return out;
+    };
+    const zones = names(raw.zones);
     const seconds = (v, d, max) => (v == null ? d : Math.min(max, Math.max(0, Number(v) || 0)));
     // Zigbee2MQTT's base topic (for bridge/logging) and the device's friendly name, which may itself contain slashes.
     const base = raw.base_topic == null ? (topic ? topic.split("/")[0] : null) : String(raw.base_topic).replace(/\/+$/, "");
@@ -567,6 +550,8 @@ export function normalizeConfig(raw) {
         rotation: Number(raw.rotation) || 0,
         mirror: Boolean(raw.mirror),
         zones,
+        // Names of the software zones by number (zone N is entry N of the device's software_zones option).
+        software_zones: names(raw.software_zones),
         room: {outline, features},
         trail_seconds: seconds(raw.trail_seconds, 15, 120),
         stale_seconds: seconds(raw.stale_seconds, 30, 3600),
@@ -758,6 +743,9 @@ export class Fp400MapCard extends Base {
         this._trails.clear();
         if (this._unsub) this._unsubscribe();
         this._mqtt = null;
+        this._payload = null;
+        this._softRaw = null; // the device's software_zones option as Zigbee2MQTT holds it, null until bridge/info came
+        this._softList = null;
         this._mode = "starting";
         if (this.shadowRoot) this._update(true);
         if (this._hass) this._subscribe();
@@ -809,7 +797,7 @@ export class Fp400MapCard extends Base {
         const ids = this._ids;
         const list = [ids.presence, ids.human_count, ids.target_count, ids.tracking_status, ids.targets, ids.targets_xy, ids.edge_mask, ids.entry_exit_mask, ids.interference_mask, ids.installation_mode];
         for (const n of ZONE_ENDPOINTS) list.push(ids.zone_id(n), ids.zone_occupancy(n), ids.zone_count(n));
-        for (let n = 1; n <= SOFTWARE_ZONES; n++) list.push(ids.software_config(n), ids.software_occupancy(n), ids.software_count(n), ids.software_activity(n));
+        for (let n = 1; n <= MAX_SOFTWARE_ZONES; n++) list.push(ids.software_occupancy(n), ids.software_count(n));
         return list.map((id) => this._hass.states[id]);
     }
 
@@ -829,6 +817,7 @@ export class Fp400MapCard extends Base {
             this._mode = "mqtt";
             this._why = "";
             this._zonesAsked = false;
+            this._watchInfo();
             if (c.refresh_on_open) setTimeout(() => this._requestRefresh(), 4000);
         } catch (err) {
             this._fallback(err?.message || err?.code || String(err));
@@ -842,6 +831,44 @@ export class Fp400MapCard extends Base {
         const unsub = this._unsub;
         this._unsub = null;
         if (unsub) Promise.resolve(unsub()).catch(() => {});
+        const info = this._infoSub;
+        this._infoSub = null;
+        if (info) info.then((u) => u && Promise.resolve(u()).catch(() => {}));
+    }
+
+    /**
+     * The device's options, from Zigbee2MQTT's retained `bridge/info` (published again after every change of them): the
+     * software zones are kept there, not in the device's state. Without it the software zones are neither drawn nor
+     * editable in the live view.
+     */
+    _watchInfo() {
+        const c = this._config;
+        if (this._infoSub || !c.base_topic || !c.device || !this._hass) return;
+        this._infoSub = Promise.resolve()
+            .then(() => this._hass.connection.subscribeMessage((m) => this._onInfo(m), {type: "mqtt/subscribe", topic: `${c.base_topic}/bridge/info`}))
+            .catch(() => null);
+    }
+
+    _onInfo(message) {
+        let info;
+        try {
+            info = JSON.parse(message.payload);
+        } catch {
+            return;
+        }
+        const options = deviceOptionsFromInfo(info, this._config.device);
+        if (options) this._setSoftwareZones(Array.isArray(options.software_zones) ? options.software_zones : []);
+    }
+
+    /** The device's software_zones option changed (or came for the first time): redraw with it. */
+    _setSoftwareZones(raw) {
+        // bridge/info comes again for every change of Zigbee2MQTT's settings, most of them not this device's zones.
+        if (this._softRaw && sameSoftwareZones(this._softRaw, raw)) return this._checkPending();
+        this._softRaw = raw;
+        this._softList = parseSoftwareZones(raw);
+        if (this._payload) this._mqtt = snapshotFromPayload(this._payload, this._softList);
+        this._checkPending();
+        this._update();
     }
 
     _fallback(why) {
@@ -886,7 +913,8 @@ export class Fp400MapCard extends Base {
             return;
         }
         if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
-        this._mqtt = snapshotFromPayload(payload);
+        this._payload = payload;
+        this._mqtt = snapshotFromPayload(payload, this._softList);
         this._mqttAt = Date.now();
         if (this._mqtt.zones === null) this._requestZones();
         this._checkPending();
@@ -947,7 +975,6 @@ export class Fp400MapCard extends Base {
         this._el.pop.addEventListener("click", (ev) => this._onPopClick(ev));
         this._el.editor.addEventListener("click", (ev) => this._onEditorClick(ev));
         this._el.editor.addEventListener("change", (ev) => this._onEditorChange(ev));
-        this._el.editor.addEventListener("input", (ev) => this._onEditorInput(ev));
     }
 
     _update(force = false) {
@@ -1088,14 +1115,14 @@ export class Fp400MapCard extends Base {
             return {id: z.id, enabled: z.enabled, fill, outline, lx: minX, ly: minY};
         });
 
-        // Software zones (rectangles in cm, maybe turned): geometry now, occupancy in _drawDynamic. They do not move the frame.
+        // Software zones (rectangles in cm): geometry now, occupancy in _drawDynamic. They do not move the frame.
         this._softGeo = (snap?.softwareZones || [])
             .filter((z) => z.config)
             .map((z) => {
                 const pts = softwareZoneCorners(z.config).map(([x, y]) => T(x, y));
                 const cx = pts.reduce((a, p) => a + p[0], 0) / 4;
                 const cy = pts.reduce((a, p) => a + p[1], 0) / 4;
-                return {id: z.id, name: z.config.name, pts: pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(" "), cx, cy, by: Math.max(...pts.map((p) => p[1]))};
+                return {id: z.id, name: this._softName(z.id), pts: pts.map((p) => `${f1(p[0])},${f1(p[1])}`).join(" "), cx, cy, by: Math.max(...pts.map((p) => p[1]))};
             });
 
         // A ceiling sensor without a room outline: 6 m all around it.
@@ -1159,6 +1186,11 @@ export class Fp400MapCard extends Base {
         return this._config.zones[String(id)] || `Zone ${id}`;
     }
 
+    /** A software zone's name: from the card's `software_zones:` by number, else "Software zone N". */
+    _softName(id) {
+        return this._config.software_zones[String(id)] || `Software zone ${id}`;
+    }
+
     _color(id) {
         return Number.isInteger(id) && id >= 0 && id < SERIES ? `var(--s${id})` : "var(--s-other)";
     }
@@ -1212,7 +1244,7 @@ export class Fp400MapCard extends Base {
                 const th = tfs * 1.6;
                 const ty = Math.max(z.cy, z.by - th / 2 - fs * 0.3);
                 const state = st.occupied == null ? "unknown" : occ ? "occupied" : "empty";
-                const title = `${z.name} (software zone): ${state}${st.count == null ? "" : `, ${st.count} counted`}${occ && st.activity ? `, ${st.activity}` : ""}`;
+                const title = `${z.name} (software zone ${z.id}): ${state}${st.count == null ? "" : `, ${st.count} counted`}`;
                 return (
                     `<g class="sz${occ ? " occ" : ""}"><title>${esc(title)}</title><polygon class="sf" points="${z.pts}"/><polygon class="so nsl" points="${z.pts}"/>` +
                     `<rect class="tag nsl" x="${f1(z.cx - tw / 2)}" y="${f1(ty - th / 2)}" width="${f1(tw)}" height="${f1(th)}" rx="${f1(th / 2)}"/>` +
@@ -1302,16 +1334,16 @@ export class Fp400MapCard extends Base {
             });
             rows.push(`<div><span class="label">Zones</span>${items.join("")}</div>`);
         }
-        const soft = (snap.softwareZones || []).filter((z) => z.config);
+        // Every software zone, also in the reduced view (no rectangles there) and one the card cannot draw: each counts.
+        const soft = snap.softwareZones || [];
         if (soft.length) {
             const items = soft.map((z) => {
                 const occ = z.occupied === true;
                 const mark = z.occupied == null ? "?" : occ ? "●" : "○";
                 const state = z.occupied == null ? "unknown" : occ ? "occupied" : "empty";
-                const parts = [esc(z.config.name)];
+                const parts = [esc(this._softName(z.id))];
                 if (z.count != null) parts.push(String(z.count));
-                if (occ && z.activity) parts.push(z.activity);
-                const title = `${state}${z.count == null ? "" : `, ${z.count} counted`}; empty after ${z.config.absence_timeout} s`;
+                const title = `Software zone ${z.id}: ${state}${z.count == null ? "" : `, ${z.count} counted`}`;
                 return `<span class="item${occ ? " on" : ""}" title="${title}">${mark} ${parts.join(" · ")}</span>`;
             });
             rows.push(`<div><span class="label">Software zones</span>${items.join("")}</div>`);
@@ -1468,7 +1500,9 @@ export class Fp400MapCard extends Base {
      * Writes go to `<topic>/set` through mqtt.publish: `native_zone` {zone_id, mask_hex} creates or changes a zone,
      * `native_zone_remove` deletes one, `presence_sensitivity_N` / `absence_timeout_N` set its options on the endpoint N
      * that carries it. A write counts as done only when the sensor's own zone list (or the setting) comes back with the
-     * new value; an error Zigbee2MQTT logs for this device in the meantime (`<base>/bridge/logging`) is shown instead. */
+     * new value; an error Zigbee2MQTT logs for this device in the meantime (`<base>/bridge/logging`) is shown instead.
+     * Software zones are a device option instead: the whole list goes to `<base>/bridge/request/device/options`, and
+     * Zigbee2MQTT's answer to it (same `transaction`) confirms it or says why not. */
 
     /** Whether this card may write to the device: an admin in the live view, with the editor not turned off. */
     _writesAllowed() {
@@ -1481,8 +1515,8 @@ export class Fp400MapCard extends Base {
         return Boolean(this._mqtt.zones) || Boolean(this._mqtt.softwareZones) || Object.values(AREAS).some((a) => maskBits(this._mqtt.masks[a.mask]));
     }
 
-    /** The layers the editor can open: zones once the zone list is known, software zones once the device publishes them
-     * (its software_zones option is on), each area once its cells are known. */
+    /** The layers the editor can open: zones once the zone list is known, software zones once the device's options are
+     * (from bridge/info), each area once its cells are known. */
     _layerAvailable(layer) {
         if (layer === "zone") return Boolean(this._mqtt?.zones);
         if (layer === "software") return Boolean(this._mqtt?.softwareZones);
@@ -1507,43 +1541,34 @@ export class Fp400MapCard extends Base {
     }
 
     _softForm(e) {
-        return JSON.stringify([e.name, e.timeout, e.sz]);
+        return JSON.stringify(e.sz);
     }
 
-    /** The lowest software zone slot without a zone, or null when all eight are taken. */
+    /** The number a new software zone gets (the end of the list), or null when the card's limit is reached. */
     _newSoftId() {
-        return this._softZones().find((z) => !z.config)?.id ?? null;
+        const n = this._softZones().length;
+        return n < MAX_SOFTWARE_ZONES ? n + 1 : null;
     }
 
     _firstSoftId() {
-        return this._softZones().find((z) => z.config)?.id ?? this._newSoftId();
+        return this._softZones().length ? 1 : this._newSoftId();
     }
 
     /** Opens software zone `id` (an existing one, or a new one without a rectangle yet). */
     _openSoftware(id, message = null) {
         if (id == null) return;
-        const config = this._softZones().find((z) => z.id === id)?.config;
-        const sz = config ? {x_min: config.x_min, x_max: config.x_max, y_min: config.y_min, y_max: config.y_max} : null;
-        if (sz && config.rotation) sz.rotation = config.rotation;
-        const e = {layer: "software", id, isNew: !config, sz, name: config ? config.name : `Zone ${id}`, timeout: String(config ? config.absence_timeout : 3), drag: null, pending: null, message};
+        const zone = this._softZones().find((z) => z.id === id);
+        const e = {layer: "software", id, isNew: !zone, sz: zone?.config ? {...zone.config} : null, drag: null, pending: null, message};
         e.saved = this._softForm(e);
         this._edit = e;
         this._setEditClass();
         this._redrawEdit();
     }
 
-    /** The zone the form describes, as the converter takes it, or the reasons it cannot be saved yet. */
+    /** The zone the editor holds, as the option takes it, or the reasons it cannot be saved yet. */
     _softDraft(e) {
-        const problems = [];
-        const name = e.name.trim();
-        if (!name || name.length > 32) problems.push("The name must be 1 to 32 characters.");
-        const timeout = Number(e.timeout);
-        if (e.timeout.trim() === "" || !Number.isInteger(timeout) || timeout < 0 || timeout > 300) problems.push("Empty after must be a whole number of seconds, 0 to 300.");
-        if (!e.sz) problems.push("Drag a rectangle on the map to place the zone.");
-        if (problems.length) return {problems};
-        const zone = {name, x_min: e.sz.x_min, x_max: e.sz.x_max, y_min: e.sz.y_min, y_max: e.sz.y_max, absence_timeout: timeout};
-        if (e.sz.rotation) zone.rotation = e.sz.rotation;
-        return {zone, problems};
+        if (!e.sz) return {problems: ["Drag a rectangle on the map to place the zone."]};
+        return {zone: {x_min: e.sz.x_min, x_max: e.sz.x_max, y_min: e.sz.y_min, y_max: e.sz.y_max}, problems: []};
     }
 
     _newZoneId() {
@@ -1605,7 +1630,7 @@ export class Fp400MapCard extends Base {
         this._drawEditor();
     }
 
-    /** Everything a write's progress shows in: the editor, the settings panel, a dot's popover. */
+    /** Everything a write's progress shows in: the editor and the settings panel (and a dot's popover, which only reads). */
     _redrawUi() {
         this._redrawEdit();
         this._drawPopover();
@@ -1624,7 +1649,7 @@ export class Fp400MapCard extends Base {
         for (const pts of this._visible.values()) out.push(`<polygon class="gridc nsl" points="${pts}"/>`);
         const T = this._T;
         if (e.layer === "software") {
-            // The zone's rectangle (turned, if it is), and the one being dragged; the grid is only a guide here.
+            // The zone's rectangle and the one being dragged; the grid is only a guide here.
             const shape = (z) => softwareZoneCorners(z).map(([x, y]) => T(x, y).map(f1).join(",")).join(" ");
             if (e.sz) out.push(`<polygon class="draft" points="${shape(e.sz)}"/><polygon class="drafto nsl" points="${shape(e.sz)}"/>`);
             if (e.drag) {
@@ -1781,7 +1806,7 @@ export class Fp400MapCard extends Base {
                 const [y0, y1] = [a[1], b[1]].sort((p, q) => p - q);
                 e.drag = null;
                 if (x1 - x0 >= 10 && y1 - y0 >= 10) {
-                    e.sz = {x_min: x0, x_max: x1, y_min: y0, y_max: y1}; // a drawn rectangle is not turned
+                    e.sz = {x_min: x0, x_max: x1, y_min: y0, y_max: y1};
                     e.message = null;
                 }
             } else {
@@ -1839,24 +1864,22 @@ export class Fp400MapCard extends Base {
     }
 
     _softEditorHtml(e, busy, dis) {
-        const chips = this._softZones()
-            .filter((z) => z.config)
-            .map((z) => `<button class="btn${z.id === e.id ? " sel" : ""}" data-action="soft-select" data-id="${z.id}"${dis}>${esc(z.config.name)}</button>`);
+        const chips = this._softZones().map((z) => `<button class="btn${z.id === e.id ? " sel" : ""}" data-action="soft-select" data-id="${z.id}"${dis}>${esc(this._softName(z.id))}</button>`);
         const freeId = this._newSoftId();
-        if (e.isNew) chips.push(`<button class="btn sel" disabled>${esc(e.name.trim() || `Zone ${e.id}`)} (new)</button>`);
+        if (e.isNew) chips.push(`<button class="btn sel" disabled>${esc(this._softName(e.id))} (new)</button>`);
         else {
-            const title = freeId == null ? "All eight software zones are in use" : `Create software zone ${freeId}`;
+            const title = freeId == null ? `The card handles up to ${MAX_SOFTWARE_ZONES} software zones` : `Create software zone ${freeId}`;
             chips.push(`<button class="btn" data-action="soft-new" title="${title}"${freeId == null || busy ? " disabled" : ""}>+ New</button>`);
         }
         const z = e.sz;
         const m = (cm) => (Math.round(cm) / 100).toFixed(cm % 10 ? 2 : 1);
         const where = z
-            ? `x ${z.x_min} to ${z.x_max} cm, y ${z.y_min} to ${z.y_max} cm (${m(z.x_max - z.x_min)} × ${m(z.y_max - z.y_min)} m)${z.rotation ? `, turned ${z.rotation}°` : ""}.`
-            : "No rectangle yet.";
+            ? `x ${z.x_min} to ${z.x_max} cm, y ${z.y_min} to ${z.y_max} cm (${m(z.x_max - z.x_min)} × ${m(z.y_max - z.y_min)} m).`
+            : e.isNew
+              ? "No rectangle yet."
+              : "Zigbee2MQTT holds this zone without a rectangle the card can draw; draw one to replace it.";
         const {problems} = this._softDraft(e);
-        const warns = [];
-        if (z?.rotation) warns.push("This zone is turned. A rectangle drawn here replaces it, without the turn.");
-        // Only what stops a save the user has started on: the name and timeout fields say the rest themselves.
+        // Only what stops a save the user has started on.
         const shown = problems.filter((p) => !(e.isNew && !z && p.startsWith("Drag")));
         const dirty = this._editDirty();
         const save = `<button class="btn primary" data-action="save"${!dirty || problems.length || busy ? " disabled" : ""}>${e.isNew ? "Create zone" : "Save zone"}</button>`;
@@ -1864,10 +1887,8 @@ export class Fp400MapCard extends Base {
         const del = e.isNew ? "" : `<button class="btn danger" data-action="delete"${dis}>Delete zone</button>`;
         return (
             `<div class="bar zones-bar">${chips.join("")}</div>` +
-            `<div class="hint">Software zones are worked out by Zigbee2MQTT from the positions, as rectangles in 10 cm steps. Drag a rectangle on the map to place this one. ${where}</div>` +
-            `<div class="bar"><label>Name <input type="text" class="name" data-sz="name" data-focus="sz-name" maxlength="32" value="${esc(e.name)}"${dis}></label>` +
-            `<label>Empty after <input type="number" data-sz="timeout" data-focus="sz-timeout" min="0" max="300" step="1" value="${esc(e.timeout)}"${dis}> s</label></div>` +
-            [...warns, ...shown].map((w) => `<div class="warn">${esc(w)}</div>`).join("") +
+            `<div class="hint">Software zones are rectangles Zigbee2MQTT checks the positions against, kept in the device's software_zones option. Drag a rectangle on the map to place this one (10 cm steps). ${where} Name them in the card's software_zones setting.</div>` +
+            shown.map((w) => `<div class="warn">${esc(w)}</div>`).join("") +
             `<div class="bar">${save}${revert}${del}<button class="btn" data-action="close"${dis}>Done</button></div>`
         );
     }
@@ -2070,29 +2091,36 @@ export class Fp400MapCard extends Base {
             if (id === e.id || !discardOk()) return;
             return this._openSoftware(id);
         }
-        const name = e.isNew ? e.name.trim() || `Zone ${e.id}` : this._softZones().find((z) => z.id === e.id)?.config?.name || `Zone ${e.id}`;
-        const key = `software_zone_${e.id}_config`;
+        // The whole list is written, as Zigbee2MQTT holds it now: the other zones' entries go back unchanged.
+        const raw = this._softRaw || [];
+        const name = this._softName(e.id);
+        if (!e.isNew && e.id > raw.length) {
+            e.message = {kind: "error", text: `${name} is no longer in Zigbee2MQTT's list.`};
+            return this._drawEditor();
+        }
         if (action === "save") {
             const {zone} = this._softDraft(e);
             if (!zone) return;
-            const done = `${zone.name} ${e.isNew ? "created" : "saved"}; Zigbee2MQTT confirmed it.`;
-            return this._send({[key]: JSON.stringify(zone)}, {kind: "soft", id: e.id, zone, label: `${e.isNew ? "Creating" : "Saving"} ${zone.name}…`, done});
+            const list = e.isNew ? [...raw, zone] : raw.map((z, i) => (i === e.id - 1 ? zone : z));
+            const id = e.isNew ? list.length : e.id;
+            const done = `${this._softName(id)} ${e.isNew ? "created" : "saved"}; Zigbee2MQTT confirmed it.`;
+            return this._sendSoftwareZones(list, {open: id, label: `${e.isNew ? "Creating" : "Saving"} ${this._softName(id)}…`, done});
         }
         if (action === "delete") {
-            if (!confirm(`Remove the software zone ${name}?`)) return;
-            return this._send({[key]: "clear"}, {kind: "soft-delete", id: e.id, label: `Removing ${name}…`, done: `${name} removed.`});
+            // Zones are numbered by their place in the list, so removing one renumbers the zones after it.
+            const after = e.id < raw.length ? " The zones after it move up one number, and so do their Home Assistant entities; names in the card's software_zones setting stay with the numbers." : "";
+            if (!confirm(`Remove ${name}?${after}`)) return;
+            const list = raw.filter((_, i) => i !== e.id - 1);
+            return this._sendSoftwareZones(list, {open: null, label: `Removing ${name}…`, done: `${name} removed.`});
         }
     }
 
-    /** Typing in the software zone's name or timeout: the draft follows, the field keeps its focus (see _set). */
-    _onEditorInput(ev) {
-        const which = ev.target.dataset?.sz;
-        const e = this._edit;
-        if (!which || e?.layer !== "software" || e.pending) return;
-        if (which === "name") e.name = ev.target.value;
-        else e.timeout = ev.target.value;
-        e.message = null;
-        this._drawEditor();
+    /** Writes the device's software_zones option: the whole list, through Zigbee2MQTT's bridge. */
+    _sendSoftwareZones(list, pending) {
+        const c = this._config;
+        const transaction = `${TAG}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+        const topic = `${c.base_topic}/bridge/request/device/options`;
+        this._send({id: c.device, options: {software_zones: list}, transaction}, {...pending, kind: "soft", list, transaction, topic});
     }
 
     _onEditorChange(ev) {
@@ -2138,8 +2166,9 @@ export class Fp400MapCard extends Base {
     }
 
     /**
-     * Publishes one write for `owner` (the editor, the settings panel or a dot's popover) and waits for the device's
-     * confirmation (see _checkPending), an error, or a timeout. One write at a time.
+     * Publishes one write for `owner` (the editor or the settings panel) and waits for the device's
+     * confirmation (see _checkPending), an error, or a timeout. One write at a time. It goes to `<topic>/set`, or to
+     * `pending.topic` (a bridge request), once the card listens for the error or the answer that may follow.
      */
     _send(payload, pending, owner = this._edit) {
         if (!owner || this._busy) return;
@@ -2147,17 +2176,18 @@ export class Fp400MapCard extends Base {
         owner.message = {kind: "info", text: pending.label};
         this._busy = owner;
         this._redrawUi();
-        this._watchErrors();
+        this._watchErrors(pending);
         clearTimeout(this._pendingTimer);
         this._pendingTimer = setTimeout(
             () =>
                 pending.timeoutText
                     ? this._finishPending(true, pending.timeoutText, "info")
-                    : this._finishPending(false, "No confirmation from the sensor within 20 s. If it comes later the map updates; otherwise see the Zigbee2MQTT log."),
+                    : this._finishPending(false, `No confirmation from ${pending.topic ? "Zigbee2MQTT" : "the sensor"} within 20 s. If it comes later the map updates; otherwise see the Zigbee2MQTT log.`),
             pending.timeout || 20000,
         );
-        Promise.resolve()
-            .then(() => this._hass.callService("mqtt", "publish", {topic: `${this._config.topic}/set`, payload: JSON.stringify(payload)}))
+        const topic = pending.topic || `${this._config.topic}/set`;
+        Promise.resolve(this._errSub)
+            .then(() => this._hass.callService("mqtt", "publish", {topic, payload: JSON.stringify(payload)}))
             .catch((err) => this._finishPending(false, `Could not send the command: ${err?.message || err}`));
     }
 
@@ -2166,15 +2196,12 @@ export class Fp400MapCard extends Base {
         const snap = this._mqtt;
         if (!p || !snap) return;
         let done = false;
-        const soft = () => snap.softwareZones?.find((z) => z.id === p.id);
         if (p.kind === "save") done = this._zones().some((z) => z.id === p.id && bitsToHex(z.bits) === p.hex);
         else if (p.kind === "delete") done = Boolean(snap.zones) && !this._zones().some((z) => z.id === p.id);
         else if (p.kind === "setting") done = snap.zoneSettings?.[p.id]?.[p.key] === p.value;
         else if (p.kind === "area") done = String(snap.masks?.[AREAS[p.layer].mask] ?? "").toLowerCase() === p.hex;
-        else if (p.kind === "soft") done = sameSoftwareZone(soft()?.config, p.zone);
-        else if (p.kind === "soft-delete") done = Boolean(soft()) && soft().config === null;
+        else if (p.kind === "soft") done = sameSoftwareZones(this._softRaw, p.list);
         else if (p.kind === "config") done = p.key in snap.settings && sameSetting(snap.settings[p.key], p.value);
-        else if (p.kind === "forget") done = Array.isArray(snap.targets) && !snap.targets.some((t) => t.id === p.id);
         if (done) this._finishPending(true, p.done);
     }
 
@@ -2194,8 +2221,7 @@ export class Fp400MapCard extends Base {
                 const rest = this._zones().filter((z) => z.id !== p.id);
                 return this._openEditor(rest.length ? rest[0].id : this._newZoneId(), message);
             }
-            if (ok && p.kind === "soft") return this._openSoftware(p.id, message);
-            if (ok && p.kind === "soft-delete") return this._openSoftware(this._firstSoftId(), message);
+            if (ok && p.kind === "soft") return this._openSoftware(p.open ?? this._firstSoftId(), message);
         }
         owner.message = message;
         this._redrawUi();
@@ -2209,7 +2235,7 @@ export class Fp400MapCard extends Base {
         this._busy = null;
     }
 
-    /* ── The popover of a dot (admins, live view): forget the target, or ignore the spot it is on ── */
+    /* ── The popover of a dot (admins, live view): ignore the spot it is on ── */
 
     _popAllowed() {
         return this._writesAllowed() && !this._edit && Boolean(this._snap?.targets);
@@ -2249,11 +2275,11 @@ export class Fp400MapCard extends Base {
         const zone = t?.zone ? ` · ${esc(this._zoneName(t.zone))}` : "";
         const sub = t ? `At x ${p.x} cm, y ${p.y} cm${zone}` : "No longer reported.";
         const canIgnore = this._layerAvailable("interference");
+        // No "forget this target": the converter has no command for it (remove_target was not taken upstream).
         const html =
             `<div class="t"><span class="sw" style="background:${this._color(p.id)}"></span>Target ${p.id}</div><div class="sub">${sub}</div>` +
-            `<div class="bar"><button class="btn" data-action="forget" title="The sensor drops this target from its list; a real person is found again"${busy || !t ? " disabled" : ""}>Forget this target</button>` +
-            `<button class="btn" data-action="ignore" title="Mark the 1 × 1 m around it as interference, to look at and save"${busy || !canIgnore ? " disabled" : ""}>Ignore this spot</button></div>` +
-            `<div class="hint">Forget suits a ghost: a real person is found again. Ignore adds the cells around it to the interference area, for you to save.</div>` +
+            `<div class="bar"><button class="btn" data-action="ignore" title="Mark the 1 × 1 m around it as interference, to look at and save"${busy || !canIgnore ? " disabled" : ""}>Ignore this spot</button></div>` +
+            `<div class="hint">Ignore adds the cells around it to the interference area, for you to save: the sensor then ignores movement there, which suits a ghost that keeps coming back at the same spot.</div>` +
             (p.message ? `<div class="msg ${p.message.kind}">${esc(p.message.text)}</div>` : "");
         this._set(el, html);
         el.hidden = false;
@@ -2272,20 +2298,6 @@ export class Fp400MapCard extends Base {
         const button = ev.target.closest?.("button[data-action]");
         const p = this._pop;
         if (!button || button.disabled || !p) return;
-        if (button.dataset.action === "forget") {
-            return this._send(
-                {remove_target: p.id},
-                {
-                    kind: "forget",
-                    id: p.id,
-                    label: `Asking the sensor to forget target ${p.id}…`,
-                    done: `Target ${p.id} forgotten.`,
-                    timeout: 8000,
-                    timeoutText: `Sent. The sensor still reports target ${p.id}: someone may really be there.`,
-                },
-                p,
-            );
-        }
         if (button.dataset.action === "ignore") {
             const {id, x, y} = p;
             this._closePop();
@@ -2301,11 +2313,36 @@ export class Fp400MapCard extends Base {
      * While a write is pending: Zigbee2MQTT's error for this device, from bridge/logging (info and up, never debug), e.g.
      * {"level":"error","message":"z2m: Publish 'set' 'native_zone' to '<device>' failed: 'Error: <reason>'"}.
      * Zigbee2MQTT skips a log message identical to the one before it, so the same failure twice in a row with nothing
-     * logged between ends in the 20 s timeout instead.
+     * logged between ends in the 20 s timeout instead. A bridge request (software zones) is answered on its response
+     * topic instead, with the request's transaction: {"status": "ok", "data": {"to": {…}}} or {"status": "error", "error": …}.
      */
-    _watchErrors() {
+    _watchErrors(pending = {}) {
         const c = this._config;
         if (this._errSub || !c.base_topic || !c.device) return;
+        if (pending.transaction) {
+            this._errSub = Promise.resolve()
+                .then(() =>
+                    this._hass.connection.subscribeMessage(
+                        (m) => {
+                            let answer;
+                            try {
+                                answer = JSON.parse(m.payload);
+                            } catch {
+                                return;
+                            }
+                            if (answer?.transaction !== pending.transaction || this._busy?.pending !== pending) return;
+                            if (answer.status !== "ok") return this._finishPending(false, `Not applied: ${answer.error || "Zigbee2MQTT refused the change"}`);
+                            // The answer carries the options as they now are; bridge/info usually brought them already.
+                            const to = answer.data?.to?.software_zones;
+                            this._setSoftwareZones(Array.isArray(to) ? to : pending.list);
+                            if (this._busy?.pending === pending) this._finishPending(true, pending.done);
+                        },
+                        {type: "mqtt/subscribe", topic: `${c.base_topic}/bridge/response/device/options`},
+                    ),
+                )
+                .catch(() => null);
+            return;
+        }
         const marker = `to '${c.device}' failed: `;
         this._errSub = Promise.resolve()
             .then(() =>
