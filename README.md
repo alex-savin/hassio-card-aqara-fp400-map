@@ -48,11 +48,11 @@ converter has them and the matching device options are on in Zigbee2MQTT:
 ### Manually
 
 1. Copy `fp400-map-card.js` to `/config/www/`.
-2. Add the dashboard resource `/local/fp400-map-card.js?v=0.7.0` (type: JavaScript module). Change `?v=` on every
+2. Add the dashboard resource `/local/fp400-map-card.js?v=0.8.0` (type: JavaScript module). Change `?v=` on every
    update: browsers cache `/local/` files for a month.
 3. Add the card.
 
-The card's footnote ends with its version (`Card 0.7.0.`). If it shows an older one, the browser still has the old
+The card's footnote ends with its version (`Card 0.8.0.`). If it shows an older one, the browser still has the old
 file: reload the page (Companion app: Settings → Companion app → Debugging → Reset frontend cache).
 
 ## Configuration
@@ -118,13 +118,12 @@ recorder:
 
 **Entities used by the reduced view** (with `entity_prefix: dev`): `binary_sensor.dev_occupancy_1`,
 `sensor.dev_human_count`, `sensor.dev_targets` (or `sensor.dev_targets_xy` from earlier test builds of the converter),
-`text.dev_edge_mask_hex`, `text.dev_entry_exit_mask_hex`, `text.dev_interference_mask_hex`,
-`select.dev_side_installation`, per zone endpoint
+`text.dev_edge_mask_hex`, `text.dev_entry_exit_mask_hex`, `text.dev_interference_mask_hex`, per zone endpoint
 (N = 3..10) `sensor.dev_zone_id_N` (the zone it carries), `binary_sensor.dev_occupancy_N` and `sensor.dev_human_count_N`,
 per software zone (N = 1, 2, …) `binary_sensor.dev_software_zone_N_occupancy` and `sensor.dev_software_zone_N_count`,
-and `select.dev_installation_mode`. The zone list (`native_zones`) has
-no entity, so the reduced view draws no zone outlines. Every zone endpoint answers, also those without a zone (firmware
-63), so the reduced view lists only the zones named in the card's `zones:`.
+`select.dev_installation_mode` and `select.dev_side_installation`. The zone list (`native_zones`) has no entity, so the
+reduced view draws no zone outlines. Every zone endpoint answers, also those without a zone (firmware 63), so the
+reduced view lists only the zones named in the card's `zones:`.
 
 **Opening the card in an empty room.** A quiet sensor sends nothing, so if no message arrives within 4 s of opening,
 the card asks Zigbee2MQTT for a fresh state once (`<topic>/get` `{"edge_mask_hex": ""}`, one Zigbee read of the
