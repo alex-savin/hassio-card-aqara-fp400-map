@@ -8,6 +8,8 @@ target's spot as interference, and change the sensor's settings, all from the ca
 - Live positions of every tracked target, with the sensor's zone it is in
 - The monitored area, entrances and interference cells, drawn and edited on the sensor's 50 cm grid
 - The sensor's own zones (up to 8) with occupancy and people count: create, reshape and delete them on the map
+- A colour per zone, on the map and in the zone list below it. Zones 9 to 16 (software zones only) are neutral and
+  told apart by their names. Tracked people are neutral dots with their number
 - Software zones (rectangles Zigbee2MQTT checks the positions against, kept in the device's `software_zones` option),
   drawn and edited the same way
 - A popover on each dot: mark its spot as interference (for a ghost that keeps coming back)

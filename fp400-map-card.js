@@ -575,7 +575,7 @@ export function sensorPosition(settings) {
 const esc = (s) => String(s).replace(/[&<>"']/g, (ch) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[ch]);
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
 const PAD = 25; // cm of margin around the drawing
-const SERIES = 8; // categorical slots for target ids 0-7; other ids are drawn neutral, always with their label
+const SERIES = 8; // categorical colours, one per zone number 1-8
 const lastRefresh = new Map(); // topic → time of the last `/get` this page sent
 // The sensor's three areas: editor layer → name, Zigbee2MQTT key, snapshot mask. The monitored area is stored as the
 // cells the sensor ignores; the editor draws and edits the cells it watches.
@@ -597,10 +597,10 @@ const STYLE = `
 :host { display: block;
   --fp-ink: var(--primary-text-color, #1b1b1b); --fp-ink2: var(--secondary-text-color, #5f6368);
   --fp-surface: var(--ha-card-background, var(--card-background-color, #fff)); --fp-grid: var(--divider-color, rgba(0,0,0,.12));
-  --fp-window: #6da7ec;
-  --s0: #2a78d6; --s1: #eb6834; --s2: #1baf7a; --s3: #eda100; --s4: #e87ba4; --s5: #008300; --s6: #6250d6; --s7: #e34948; --s-other: #8a8984; }
+  --fp-window: #6da7ec; --fp-tint: color-mix(in srgb, var(--fp-ink) 5%, transparent);
+  --s0: #2a78d6; --s1: #eb6834; --s2: #1baf7a; --s3: #eda100; --s4: #e87ba4; --s5: #008300; --s6: #6250d6; --s7: #e34948; }
 :host([dark]) { --fp-window: #5598e7;
-  --s0: #3987e5; --s1: #d95926; --s2: #199e70; --s3: #c98500; --s4: #d55181; --s5: #008300; --s6: #9085e9; --s7: #e66767; --s-other: #8a8984; }
+  --s0: #4f9bf0; --s1: #f0784a; --s2: #2fc592; --s3: #e0a21a; --s4: #e87ba4; --s5: #4caf50; --s6: #a297f2; --s7: #f07a7a; }
 ha-card { overflow: hidden; }
 .body { padding: 0 16px 16px; }
 .header { padding: 16px 16px 8px; font-size: 20px; line-height: 28px; color: var(--fp-ink); }
@@ -621,11 +621,14 @@ svg text.muted { fill: var(--fp-ink2); }
 .window { fill: none; stroke: var(--fp-window); stroke-width: 3px; }
 .glass { fill: none; stroke: var(--fp-window); stroke-width: 2px; stroke-dasharray: 6 3; }
 .wallf { fill: none; stroke: var(--fp-ink); stroke-opacity: .75; stroke-width: 3px; }
-.zone .zf { fill: var(--fp-ink); fill-opacity: 0; }
-.zone .zo { fill: none; stroke: var(--fp-ink); stroke-opacity: .55; stroke-width: 1.5px; stroke-dasharray: 5 3; }
-.zone.occ .zf { fill-opacity: .16; }
-.zone.occ .zo { stroke-opacity: .9; stroke-width: 2px; stroke-dasharray: none; }
-.zone.off .zo { stroke-opacity: .3; }
+.zone, .sz { --zc: var(--fp-ink); }
+.zone .zf { fill: var(--zc); fill-opacity: .10; }
+.zone .zo { fill: none; stroke: var(--zc); stroke-opacity: .9; stroke-width: 1.5px; stroke-dasharray: 5 3; }
+.zone.occ .zf { fill-opacity: .30; }
+.zone.occ .zo { stroke-opacity: 1; stroke-width: 2.5px; stroke-dasharray: none; }
+.zone.off .zf { fill-opacity: .04; }
+.zone.off .zo { stroke-opacity: .35; }
+.zone text { fill: color-mix(in srgb, var(--zc) 60%, var(--fp-ink)); }
 .sensor { fill: var(--fp-ink2); }
 .trail { fill: none; stroke-width: 2px; stroke-linecap: round; }
 .dot { stroke: var(--fp-surface); stroke-width: 2px; }
@@ -637,11 +640,20 @@ svg.editing-edge .mon, svg.editing-entry .entry, svg.editing-entry .entry-h, svg
 .chip { font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 10px; color: var(--fp-ink); background: color-mix(in srgb, var(--fp-ink) 7%, transparent); }
 .chip.on { font-weight: 600; background: color-mix(in srgb, var(--fp-ink) 14%, transparent); }
 .chip.warn { outline: 1px dashed var(--fp-ink2); }
-.rows { margin-top: 10px; font-size: 13px; line-height: 20px; color: var(--fp-ink); }
-.rows .label { color: var(--fp-ink2); margin-right: 6px; }
-.rows .item { margin-right: 12px; white-space: nowrap; }
-.rows .item.on { font-weight: 600; }
-.sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+.rows { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 18px; color: var(--fp-ink); }
+.rows .label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--fp-ink2); }
+.rows .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
+.rows .item { display: flex; align-items: center; gap: 8px; min-height: 36px; box-sizing: border-box; padding: 6px 12px; border-radius: 8px; border: 1px solid transparent; background: var(--fp-tint); white-space: nowrap; min-width: 0; }
+.rows .item.on { background: color-mix(in srgb, var(--zc) 16%, transparent); border-color: color-mix(in srgb, var(--zc) 60%, transparent); }
+.zsw { flex: none; width: 4px; align-self: stretch; border-radius: 2px; background: var(--zc); opacity: .55; }
+.item.on .zsw { opacity: 1; }
+.item .nm { flex: 1 1 auto; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.item .st { margin-left: auto; font-size: 12px; color: var(--fp-ink2); }
+.item.on .st { color: var(--fp-ink); }
+.tgs { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 4px 8px; align-items: center; }
+.tg { display: contents; }
+.tg .tn { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--fp-ink); color: var(--fp-surface); font-size: 11px; font-weight: 500; }
+.tg .st { font-size: 12px; color: var(--fp-ink2); }
 .legend { margin-top: 8px; font-size: 12px; color: var(--fp-ink2); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .legend svg { display: inline-block; width: 16px; height: 12px; vertical-align: -2px; margin-right: 4px; }
 .note { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--fp-ink2); }
@@ -679,12 +691,12 @@ svg.panning:not(.editing) { cursor: grabbing; }
 .zoomctl { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
 .zoomctl:empty { display: none; }
 .zoomctl .btn { font-size: 12px; line-height: 16px; padding: 2px 10px; background: var(--fp-surface); }
-.sz .sf { fill: var(--fp-ink); fill-opacity: 0; }
-.sz .so { fill: none; stroke: var(--fp-ink); stroke-opacity: .85; stroke-width: 1.25px; }
-.sz.occ .sf { fill-opacity: .12; }
-.sz.occ .so { stroke-opacity: 1; stroke-width: 1.5px; }
-.sz .tag { fill: var(--fp-surface); stroke: var(--fp-ink); stroke-opacity: .55; stroke-width: 1px; }
-.sz.occ .tag { fill: var(--fp-ink); stroke-opacity: 1; }
+.sz .sf { fill: var(--zc); fill-opacity: .08; }
+.sz .so { fill: none; stroke: var(--zc); stroke-width: 1.5px; }
+.sz.occ .sf { fill-opacity: .26; }
+.sz.occ .so { stroke-width: 2.5px; }
+.sz .tag { fill: var(--fp-surface); stroke: var(--zc); stroke-width: 1.5px; }
+.sz.occ .tag { fill: var(--fp-ink); }
 svg text.tagt { stroke: none; fill: var(--fp-ink); }
 .sz.occ text.tagt { fill: var(--fp-surface); }
 svg.editing .sz { opacity: .55; }
@@ -1218,8 +1230,9 @@ export class Fp400MapCard extends Base {
         return this._config.software_zones[String(id)] || `Software zone ${id}`;
     }
 
-    _color(id) {
-        return Number.isInteger(id) && id >= 0 && id < SERIES ? `var(--s${id})` : "var(--s-other)";
+    /** A zone's colour by its number. Past the palette a zone is neutral: its name tells it apart, a reused colour would not. */
+    _zoneColor(id) {
+        return id <= SERIES ? `var(--s${id - 1})` : "var(--fp-ink2)";
     }
 
     _trackTrails(snap) {
@@ -1254,7 +1267,7 @@ export class Fp400MapCard extends Base {
                 const occ = st.occupied === true;
                 const text = occ && count ? `${name} · ${count}` : name;
                 const title = `${name}: ${st.occupied == null ? "unknown" : occ ? "occupied" : "empty"}${count == null ? "" : `, ${count} counted`}${z.enabled ? "" : " (disabled)"}`;
-                return `<g class="zone${occ ? " occ" : ""}${z.enabled ? "" : " off"}"><title>${esc(title)}</title><path class="zf" d="${z.fill}"/><path class="zo nsl" d="${z.outline}"/><text x="${f1(z.lx + fs * 0.3)}" y="${f1(z.ly + fs * 1.05)}" font-size="${f1(fs * 0.85)}" font-weight="${occ ? 600 : 400}">${esc(text)}</text></g>`;
+                return `<g class="zone${occ ? " occ" : ""}${z.enabled ? "" : " off"}" style="--zc:${this._zoneColor(z.id)}"><title>${esc(title)}</title><path class="zf" d="${z.fill}"/><path class="zo nsl" d="${z.outline}"/><text x="${f1(z.lx + fs * 0.3)}" y="${f1(z.ly + fs * 1.05)}" font-size="${f1(fs * 0.85)}" font-weight="${occ ? 600 : 400}">${esc(text)}</text></g>`;
             })
             .join("");
 
@@ -1273,7 +1286,7 @@ export class Fp400MapCard extends Base {
                 const state = st.occupied == null ? "unknown" : occ ? "occupied" : "empty";
                 const title = `${z.name} (software zone ${z.id}): ${state}${st.count == null ? "" : `, ${st.count} counted`}`;
                 return (
-                    `<g class="sz${occ ? " occ" : ""}"><title>${esc(title)}</title><polygon class="sf" points="${z.pts}"/><polygon class="so nsl" points="${z.pts}"/>` +
+                    `<g class="sz${occ ? " occ" : ""}" style="--zc:${this._zoneColor(z.id)}"><title>${esc(title)}</title><polygon class="sf" points="${z.pts}"/><polygon class="so nsl" points="${z.pts}"/>` +
                     `<rect class="tag nsl" x="${f1(z.cx - tw / 2)}" y="${f1(ty - th / 2)}" width="${f1(tw)}" height="${f1(th)}" rx="${f1(th / 2)}"/>` +
                     `<text class="tagt" x="${f1(z.cx)}" y="${f1(ty)}" font-size="${f1(tfs)}" font-weight="${occ ? 600 : 500}" text-anchor="middle" dominant-baseline="central">${esc(text)}</text></g>`
                 );
@@ -1287,7 +1300,7 @@ export class Fp400MapCard extends Base {
         const dots = [];
         const clamp = (p) => (fr ? [Math.min(fr.x1 - fs * 0.6, Math.max(fr.x0 + fs * 0.6, p[0])), Math.min(fr.y1 - fs * 0.6, Math.max(fr.y0 + fs * 0.6, p[1]))] : p);
         for (const t of snap?.targets || []) {
-            const color = this._color(t.id);
+            const color = "var(--fp-ink)"; // the colours belong to the zones; the number beside the dot tells targets apart
             const trail = this._trails.get(t.id) || [];
             for (let i = 1; i < trail.length; i++) {
                 const a = T(trail[i - 1].x, trail[i - 1].y);
@@ -1349,41 +1362,36 @@ export class Fp400MapCard extends Base {
                   .filter((id) => named.includes(id))
                   .map(Number)
                   .sort((a, b) => a - b);
+        // One tile per zone: its colour, its name, and its state in words.
+        const item = (id, name, occupied, count, title) => {
+            const occ = occupied === true;
+            const state = occupied == null ? "Unknown" : !occ ? "Empty" : count ? `${count} ${count === 1 ? "person" : "people"}` : "Occupied";
+            return `<span class="item${occ ? " on" : ""}" style="--zc:${this._zoneColor(id)}" title="${esc(title)}"><i class="zsw"></i><span class="nm">${esc(name)}</span><span class="st">${state}</span></span>`;
+        };
         if (zoneIds.length) {
             const items = zoneIds.map((id) => {
                 const st = snap.zoneState[id] || {};
-                const occ = st.occupied === true;
-                const mark = st.occupied == null ? "?" : occ ? "●" : "○";
-                const state = st.occupied == null ? "unknown" : occ ? "occupied" : "empty";
-                const count = st.count == null ? "" : ` ${st.count}`;
-                const title = `${state}${st.count == null ? "" : `, ${st.count} counted`}`;
-                return `<span class="item${occ ? " on" : ""}" title="${title}">${mark} ${esc(this._zoneName(id))}${count}</span>`;
+                const state = st.occupied == null ? "unknown" : st.occupied ? "occupied" : "empty";
+                return item(id, this._zoneName(id), st.occupied, st.count, `${state}${st.count == null ? "" : `, ${st.count} counted`}`);
             });
-            rows.push(`<div><span class="label">Zones</span>${items.join("")}</div>`);
+            rows.push(`<div><span class="label">Zones</span><div class="list">${items.join("")}</div></div>`);
         }
         // Every software zone, also in the reduced view (no rectangles there) and one the card cannot draw: each counts.
         const soft = snap.softwareZones || [];
         if (soft.length) {
             const items = soft.map((z) => {
-                const occ = z.occupied === true;
-                const mark = z.occupied == null ? "?" : occ ? "●" : "○";
-                const state = z.occupied == null ? "unknown" : occ ? "occupied" : "empty";
-                const parts = [esc(this._softName(z.id))];
-                if (z.count != null) parts.push(String(z.count));
-                const title = `Software zone ${z.id}: ${state}${z.count == null ? "" : `, ${z.count} counted`}`;
-                return `<span class="item${occ ? " on" : ""}" title="${title}">${mark} ${parts.join(" · ")}</span>`;
+                const state = z.occupied == null ? "unknown" : z.occupied ? "occupied" : "empty";
+                return item(z.id, this._softName(z.id), z.occupied, z.count, `Software zone ${z.id}: ${state}${z.count == null ? "" : `, ${z.count} counted`}`);
             });
-            rows.push(`<div><span class="label">Software zones</span>${items.join("")}</div>`);
+            rows.push(`<div><span class="label">Software zones</span><div class="list">${items.join("")}</div></div>`);
         }
         if (snap.targets?.length) {
             const items = snap.targets.map((t) => {
-                const parts = [`${t.id}`];
-                if (t.zone) parts.push(esc(this._zoneName(t.zone)));
-                if (t.speed) parts.push(`${t.speed} cm/s`);
-                if (t.leaving) parts.push("leaving");
-                return `<span class="item" title="x ${t.x} cm, y ${t.y} cm"><span class="sw" style="background:${this._color(t.id)}"></span>${parts.join(" · ")}</span>`;
+                const where = t.zone ? esc(this._zoneName(t.zone)) : t.zone === 0 ? "No zone" : ""; // blank when the target carries no zone at all
+                const more = [t.speed ? `${t.speed} cm/s` : "", t.leaving ? "leaving" : ""].filter(Boolean).join(", ");
+                return `<div class="tg" title="x ${t.x} cm, y ${t.y} cm"><span class="tn">${t.id}</span><span>${where}</span><span class="st">${more}</span></div>`;
             });
-            rows.push(`<div><span class="label">Targets</span>${items.join("")}</div>`);
+            rows.push(`<div><span class="label">Targets</span><div class="tgs">${items.join("")}</div></div>`);
         }
         this._set(el.rows, rows.join(""));
 
@@ -2316,7 +2324,7 @@ export class Fp400MapCard extends Base {
         const canIgnore = this._layerAvailable("interference");
         // No "forget this target": the converter has no command for it (remove_target was not taken upstream).
         const html =
-            `<div class="t"><span class="sw" style="background:${this._color(p.id)}"></span>Target ${p.id}</div><div class="sub">${sub}</div>` +
+            `<div class="t">Target ${p.id}</div><div class="sub">${sub}</div>` +
             `<div class="bar"><button class="btn" data-action="ignore" title="Mark the 1 × 1 m around it as interference, to look at and save"${busy || !canIgnore ? " disabled" : ""}>Ignore this spot</button></div>` +
             `<div class="hint">Ignore adds the cells around it to the interference area, for you to save: the sensor then ignores movement there, which suits a ghost that keeps coming back at the same spot.</div>` +
             (p.message ? `<div class="msg ${p.message.kind}">${esc(p.message.text)}</div>` : "");

@@ -563,19 +563,20 @@ async function softwareScenario(card) {
     await wait(50);
     const drawn = t.root.querySelectorAll(".soft .sz");
     check("The zone is drawn on the map, filled while someone is in it", drawn.length === 1 && drawn[0].classList.contains("occ") && /Desk · 1/.test(drawn[0].textContent), drawn[0]?.textContent);
-    check("…and listed with its count; the removed zone's keys left in the state are not a zone", /Software zones● Desk · 1/.test($(".rows").textContent) && !/Nook/.test($(".rows").textContent) && "software_zone_2_count" in fullState(), $(".rows").textContent);
+    check("…and listed with its count; the removed zone's keys left in the state are not a zone", /Software zonesDesk1 person/.test($(".rows").textContent) && !/Nook/.test($(".rows").textContent) && "software_zone_2_count" in fullState(), $(".rows").textContent);
+    check("Each zone has its colour on the map and in the list; past the eight colours a zone is neutral", drawn[0].style.getPropertyValue("--zc") === "var(--s0)" && $(".rows .item").style.getPropertyValue("--zc") === "var(--s0)" && card._zoneColor(9) === "var(--fp-ink2)");
     check("…and in the legend", /software zone/.test($(".legend").textContent));
     for (const c of cards) if (!c.admin) c.card.hass = {...c.hass, states: statesFrom(fullState())};
     await wait(50);
     const reduced = cards[2].card.shadowRoot;
-    check("The reduced view lists them from their entities, without outlines", reduced.querySelectorAll(".soft .sz").length === 0 && /Software zones● Desk · 1/.test(reduced.querySelector(".rows").textContent), reduced.querySelector(".rows").textContent);
+    check("The reduced view lists them from their entities, without outlines", reduced.querySelectorAll(".soft .sz").length === 0 && /Software zonesDesk1 person/.test(reduced.querySelector(".rows").textContent), reduced.querySelector(".rows").textContent);
 
     // Someone else changes the option (Zigbee2MQTT's frontend): three zones, the second one not drawable.
     softZones = [desk, {x_min: 0}, {x_min: -200, x_max: -100, y_min: 400, y_max: 500}];
     emitInfo();
     emitState();
     await wait(50);
-    check("A change made elsewhere shows at once; a zone without a usable rectangle is listed, not drawn", t.root.querySelectorAll(".soft .sz").length === 2 && /○ Nook · 0/.test($(".rows").textContent), $(".rows").textContent);
+    check("A change made elsewhere shows at once; a zone without a usable rectangle is listed, not drawn", t.root.querySelectorAll(".soft .sz").length === 2 && /NookEmpty/.test($(".rows").textContent), $(".rows").textContent);
     click('.actions [data-action="open"]');
     click('[data-action="layer"][data-layer="software"]');
     click('[data-action="soft-select"][data-id="2"]');
