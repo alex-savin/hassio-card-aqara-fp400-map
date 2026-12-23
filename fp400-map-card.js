@@ -602,8 +602,14 @@ const STYLE = `
 :host([dark]) { --fp-window: #5598e7;
   --s0: #4f9bf0; --s1: #f0784a; --s2: #2fc592; --s3: #e0a21a; --s4: #e87ba4; --s5: #4caf50; --s6: #a297f2; --s7: #f07a7a; }
 ha-card { overflow: hidden; }
-.body { padding: 0 16px 16px; }
-.header { padding: 16px 16px 8px; font-size: 20px; line-height: 28px; color: var(--fp-ink); }
+.wrap { container-type: inline-size; font-variant-numeric: tabular-nums; }
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 16px 16px 12px; }
+.header { font-size: 20px; line-height: 28px; color: var(--fp-ink); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; padding: 0 16px; }
+/* Always two columns when wide, also with empty lists: the map must not change size when a target comes or goes. */
+@container (min-width: 880px) { .layout { grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; } }
+.side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.foot { padding: 12px 16px 16px; }
 svg { display: block; width: 100%; height: auto; max-height: 72vh; }
 svg text { font-family: inherit; fill: var(--fp-ink); paint-order: stroke; stroke: var(--fp-surface); stroke-width: 3px; stroke-linejoin: round; }
 svg text.muted { fill: var(--fp-ink2); }
@@ -636,11 +642,15 @@ svg text.muted { fill: var(--fp-ink2); }
 .leaving { opacity: .45; }
 .leaving .dot { stroke-dasharray: 2 2; }
 svg.editing-edge .mon, svg.editing-entry .entry, svg.editing-entry .entry-h, svg.editing-interference .intf, svg.editing-interference .intf-h { display: none; }
-.info { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.chip { font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 10px; color: var(--fp-ink); background: color-mix(in srgb, var(--fp-ink) 7%, transparent); }
-.chip.on { font-weight: 600; background: color-mix(in srgb, var(--fp-ink) 14%, transparent); }
-.chip.warn { outline: 1px dashed var(--fp-ink2); }
-.rows { margin-top: 12px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 18px; color: var(--fp-ink); }
+.info { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; color: var(--fp-ink2); }
+.chip.room { color: var(--fp-ink); font-weight: 500; }
+.chip.room::before, .chip.warn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fp-ink2); opacity: .6; }
+.chip.on::before { background: var(--success-color, #43a047); opacity: 1; }
+.chip.warn { color: var(--fp-ink); }
+.chip.warn::before { background: var(--warning-color, #ffa600); opacity: 1; }
+.rows:empty { display: none; }
+.rows { display: flex; flex-direction: column; gap: 12px; font-size: 13px; line-height: 18px; color: var(--fp-ink); }
 .rows .label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--fp-ink2); }
 .rows .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
 .rows .item { display: flex; align-items: center; gap: 8px; min-height: 36px; box-sizing: border-box; padding: 6px 12px; border-radius: 8px; border: 1px solid transparent; background: var(--fp-tint); white-space: nowrap; min-width: 0; }
@@ -654,7 +664,7 @@ svg.editing-edge .mon, svg.editing-entry .entry, svg.editing-entry .entry-h, svg
 .tg { display: contents; }
 .tg .tn { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--fp-ink); color: var(--fp-surface); font-size: 11px; font-weight: 500; }
 .tg .st { font-size: 12px; color: var(--fp-ink2); }
-.legend { margin-top: 8px; font-size: 12px; color: var(--fp-ink2); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.legend { font-size: 12px; color: var(--fp-ink2); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .legend svg { display: inline-block; width: 16px; height: 12px; vertical-align: -2px; margin-right: 4px; }
 .note { margin-top: 8px; font-size: 12px; line-height: 16px; color: var(--fp-ink2); }
 svg.editing { touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
@@ -664,14 +674,15 @@ svg.editing { touch-action: none; cursor: crosshair; user-select: none; -webkit-
 .prev-add { fill: var(--primary-color, #03a9f4); fill-opacity: .18; stroke: var(--primary-color, #03a9f4); stroke-width: 1.5px; stroke-dasharray: 4 3; }
 .prev-del { fill: var(--fp-surface); fill-opacity: .6; stroke: var(--fp-ink); stroke-width: 1.5px; stroke-dasharray: 2 3; }
 svg.editing .zone { opacity: .55; }
-.actions { margin-top: 10px; display: flex; justify-content: flex-end; }
+.actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .actions:empty { display: none; }
-.editor { margin-top: 10px; font-size: 13px; color: var(--fp-ink); }
+.editor { font-size: 13px; color: var(--fp-ink); }
 .editor:empty { display: none; }
 .editor .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .editor .bar + .bar, .editor .msg, .editor .warn, .editor .hint { margin-top: 8px; }
 .btn { font: inherit; font-size: 13px; line-height: 18px; padding: 4px 12px; border-radius: 16px; border: 1px solid var(--fp-grid); background: transparent; color: var(--fp-ink); cursor: pointer; }
 .btn.sel { border-color: var(--primary-color, #03a9f4); box-shadow: inset 0 0 0 1px var(--primary-color, #03a9f4); font-weight: 600; }
+.actions .btn.sel { font-weight: inherit; }
 .btn.primary { background: var(--primary-color, #03a9f4); border-color: transparent; color: var(--text-primary-color, #fff); }
 .btn.danger { color: var(--error-color, #db4437); border-color: currentColor; }
 .btn:disabled { opacity: .45; cursor: default; }
@@ -708,7 +719,6 @@ svg.editing .sz { opacity: .55; }
 .pop .msg { font-size: 12px; line-height: 16px; margin-top: 6px; }
 .pop .msg.error { color: var(--error-color, #db4437); }
 .pop .msg.ok { color: var(--success-color, #43a047); }
-.actions { gap: 6px; flex-wrap: wrap; }
 .editor input.name { width: 150px; }
 .editor input[type="checkbox"] { width: auto; margin: 0; }
 .form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; margin-top: 4px; }
@@ -987,14 +997,15 @@ export class Fp400MapCard extends Base {
 
     _build() {
         this.attachShadow({mode: "open"});
-        this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="header"></div><div class="body">
-<div class="map"><svg xmlns="http://www.w3.org/2000/svg" role="img"><defs>
+        this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div class="wrap"><div class="top"><div class="header"></div><div class="info"></div><div class="actions"></div></div>
+<div class="layout"><div class="map"><svg xmlns="http://www.w3.org/2000/svg" role="img"><defs>
 <pattern id="${this._uid}-h45" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(45)"><line class="hatch" x1="0" y1="0" x2="0" y2="12"/></pattern>
 <pattern id="${this._uid}-h135" patternUnits="userSpaceOnUse" width="12" height="12" patternTransform="rotate(135)"><line class="hatch" x1="0" y1="0" x2="0" y2="12"/></pattern>
 <clipPath id="${this._uid}-clip"><rect/></clipPath>
 </defs><g class="base" clip-path="url(#${this._uid}-clip)"></g><g class="zones"></g><g class="soft"></g><g class="edit"></g><g class="labels"></g><g class="trails"></g><g class="targets"></g></svg>
 <div class="zoomctl"></div><div class="pop" hidden></div></div>
-<div class="editor"></div><div class="info"></div><div class="rows"></div><div class="legend"></div><div class="note"></div><div class="actions"></div></div></ha-card>`;
+<div class="side"><div class="editor"></div><div class="rows"></div></div></div>
+<div class="foot"><div class="legend"></div><div class="note"></div></div></div></ha-card>`;
         const $ = (s) => this.shadowRoot.querySelector(s);
         this._el = {header: $(".header"), map: $(".map"), svg: $("svg"), base: $(".base"), zones: $(".zones"), soft: $(".soft"), edit: $(".edit"), labels: $(".labels"), trails: $(".trails"), targets: $(".targets"), zoomctl: $(".zoomctl"), pop: $(".pop"), editor: $(".editor"), info: $(".info"), rows: $(".rows"), legend: $(".legend"), note: $(".note"), actions: $(".actions")};
         this._el.actions.addEventListener("click", (ev) => this._onEditorClick(ev));
@@ -1340,15 +1351,17 @@ export class Fp400MapCard extends Base {
             return;
         }
         const chips = [];
-        if (snap.presence != null) chips.push(`<span class="chip${snap.presence ? " on" : ""}">${snap.presence ? "Occupied" : "Empty"}</span>`);
+        if (snap.presence != null) chips.push(`<span class="chip room${snap.presence ? " on" : ""}">${snap.presence ? "Occupied" : "Empty"}</span>`);
         if (snap.humanCount != null) chips.push(`<span class="chip">${snap.humanCount} ${snap.humanCount === 1 ? "person" : "people"}</span>`);
         if (snap.targets) chips.push(`<span class="chip">${snap.targets.length} tracked</span>`);
         if (snap.tracking === "partial") chips.push(`<span class="chip warn" title="The last position report, or its Home Assistant state, was cut short; some targets may be missing">partial report</span>`);
         const at = this._updatedAt(snap);
+        let updated = "";
         if (at && snap.targets) {
             const s = Math.max(0, Math.round((Date.now() - at) / 1000));
             const ago = s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
-            chips.push(`<span class="chip${this._isStale(snap) ? " warn" : ""}" title="Time since the last position update">updated ${ago} ago</span>`);
+            if (this._isStale(snap)) chips.push(`<span class="chip warn" title="Time since the last position update">no update for ${ago}</span>`);
+            else updated = ` Updated ${ago} ago.`;
         }
         this._set(el.info, chips.join(""));
 
@@ -1405,7 +1418,7 @@ export class Fp400MapCard extends Base {
         if (this._softGeo?.length) legend.push(`<span>${sw('<rect x="1" y="1" width="14" height="10" fill="none" stroke="currentColor"/><rect x="3" y="4" width="10" height="4" rx="2" fill="currentColor"/>')}software zone</span>`);
         this._set(el.legend, legend.join(""));
 
-        el.note.textContent = `${this._noteText(snap)} Card ${VERSION}.`;
+        el.note.textContent = `${this._noteText(snap)}${updated} Card ${VERSION}.`;
     }
 
     /** Replace an element's markup only when it changed (the info runs every second; keeps hover tooltips steady). */
@@ -1879,10 +1892,9 @@ export class Fp400MapCard extends Base {
         const available = this._editorAvailable();
         const writes = this._writesAllowed();
         const buttons = [];
-        if (!e && !this._panel) {
-            if (writes) buttons.push(`<button class="btn" data-action="settings">Settings</button>`);
-            if (available) buttons.push(`<button class="btn" data-action="open">Edit zones and areas</button>`);
-        }
+        const toggle = (action, label, open) => buttons.push(`<button class="btn${open ? " sel" : ""}" data-action="${action}" aria-pressed="${open}"${this._busy ? " disabled" : ""}>${label}</button>`);
+        if (writes) toggle("settings", "Settings", Boolean(this._panel));
+        if (available) toggle("open", "Edit zones and areas", Boolean(e));
         this._set(el.actions, buttons.join(""));
         if (this._panel && writes && !e) return this._set(el.editor, this._panelHtml());
         if (!available || !e) return this._set(el.editor, "");
@@ -2067,9 +2079,16 @@ export class Fp400MapCard extends Base {
         const button = ev.target.closest?.("button[data-action]");
         if (!button || button.disabled) return;
         const action = button.dataset.action;
-        if (action === "open") return this._openFirst();
-        if (action === "settings") return this._openPanel();
-        if (action === "close-settings") {
+        const discardOk = () => !this._editDirty() || confirm("Discard the unsaved changes?");
+        // The header's buttons stay in every state: each opens its panel in place of the other's, or closes its own.
+        if (action === "open" && !this._edit) return this._openFirst();
+        if (action === "settings" && !this._panel) {
+            if (!discardOk()) return;
+            this._closeEditor();
+            this._openPanel();
+            return this._redrawEdit();
+        }
+        if (action === "close-settings" || action === "settings") {
             this._panel = null;
             return this._drawEditor();
         }
@@ -2082,8 +2101,7 @@ export class Fp400MapCard extends Base {
         }
         const e = this._edit;
         if (!e) return;
-        const discardOk = () => !this._editDirty() || confirm("Discard the unsaved changes?");
-        if (action === "close") {
+        if (action === "close" || action === "open") {
             if (!discardOk()) return;
             this._closeEditor();
             return this._redrawEdit();

@@ -8,12 +8,13 @@ target's spot as interference, and change the sensor's settings, all from the ca
 - Live positions of every tracked target, with the sensor's zone it is in
 - The monitored area, entrances and interference cells, drawn and edited on the sensor's 50 cm grid
 - The sensor's own zones (up to 8) with occupancy and people count: create, reshape and delete them on the map
-- A colour per zone, on the map and in the zone list below it. Zones 9 to 16 (software zones only) are neutral and
+- A colour per zone, on the map and in the zone list. Zones 9 to 16 (software zones only) are neutral and
   told apart by their names. Tracked people are neutral dots with their number
 - Software zones (rectangles Zigbee2MQTT checks the positions against, kept in the device's `software_zones` option),
   drawn and edited the same way
 - A popover on each dot: mark its spot as interference (for a ghost that keeps coming back)
 - A settings panel for the sensor's options and spatial learning
+- On a card at least 880 px wide the lists, the editor and the settings stand beside the map, otherwise below it
 - An optional room outline with doors, windows and furniture, turned and mirrored to match your floor plan
 - Light and dark themes; a reduced, read-only view for users who are not admins
 
@@ -133,7 +134,7 @@ monitoring mask; at most once a minute per page). `refresh_on_open: false` turns
 
 ## Editing (admins, live view)
 
-**Edit zones and areas** (bottom right) opens the editor on the map. Its first row picks the layer: **Zones**,
+**Edit zones and areas** (top right) opens the editor on the map; a second click closes it. Its first row picks the layer: **Zones**,
 **Software zones** (once Zigbee2MQTT's `bridge/info` has brought the device's options), or one of the sensor's three
 areas.
 
@@ -216,7 +217,7 @@ closes it.
 
 ### Settings
 
-**Settings** (next to **Edit zones and areas**) opens a panel with the device's options. Each change is written at once
+**Settings** (top right, next to **Edit zones and areas**) opens a panel with the device's options. Each change is written at once
 (`<topic>/set`), one at a time, and counts as done when the device's state reports the new value; errors show as in the
 editor. Only settings whose key is in the device's state are shown:
 

@@ -611,7 +611,7 @@ async function settingsScenario(card) {
     click('.actions [data-action="settings"]');
     const controls = [...t.root.querySelectorAll(".editor [data-config]")].map((n) => n.dataset.config);
     check("One control per setting the device publishes (14)", controls.length === 14, controls.join());
-    check("The panel takes the buttons' place", !$('.actions [data-action="open"]'));
+    check("Both buttons stay in the header, Settings marked as open", $('.actions [data-action="settings"]').getAttribute("aria-pressed") === "true" && $('.actions [data-action="open"]').getAttribute("aria-pressed") === "false");
     const choose = (key, value) => {
         const n = $(`[data-config="${key}"]`);
         n.value = value;
@@ -649,7 +649,34 @@ async function settingsScenario(card) {
     check("…and counts as sent after 5 s without an error", /Sent\. The sensor reports no progress/.test(t.msg()), t.msg());
     check("Restore status is shown, read-only", /RestoreStatusok/.test($(".editor").textContent.replace(/\s+/g, "")) && !$('[data-config="restore_status"]'));
     click('[data-action="close-settings"]');
-    check("Done closes the panel", !$(".editor .panel") && Boolean($('.actions [data-action="settings"]')));
+    check("Done closes the panel", !$(".editor .panel") && $('.actions [data-action="settings"]').getAttribute("aria-pressed") === "false");
+    click('.actions [data-action="open"]');
+    click('.actions [data-action="settings"]');
+    check("Settings takes the editor's place", !card._edit && Boolean($(".editor .panel")) && !t.root.querySelector("svg.editing"));
+    click('.actions [data-action="open"]');
+    check("…and the editor takes the settings' place", Boolean(card._edit) && !$(".editor .panel"));
+    card._edit.draft[0] ^= 1;
+    const ask = window.confirm;
+    let asks = 0;
+    window.confirm = () => (asks++, false);
+    click('.actions [data-action="settings"]');
+    check("Unsaved changes are asked about before Settings opens", asks === 1 && Boolean(card._edit) && !$(".editor .panel"));
+    window.confirm = () => true;
+    click('.actions [data-action="open"]');
+    window.confirm = ask;
+    check("A second click on Edit zones and areas closes the editor", !card._edit && !$(".editor").textContent);
+
+    const beside = () => $(".rows").getBoundingClientRect().left >= $(".map").getBoundingClientRect().right;
+    check("The lists stand below the map in a narrow card", !beside());
+    card.parentElement.style.width = "1000px";
+    await wait(50);
+    check("…and beside it in a wide one", beside());
+    const width = $(".map").clientWidth;
+    current = {...current, targets: [], target_count: 0};
+    emitState();
+    await wait(50);
+    check("The map keeps its width when nobody is tracked", $(".map").clientWidth === width);
+    card.parentElement.style.width = "";
     t.report();
     if (params.get("stay") === "settings") click('.actions [data-action="settings"]');
 }
