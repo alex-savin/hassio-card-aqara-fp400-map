@@ -241,7 +241,7 @@ one-finger drag scrolls the page until the map is zoomed in.
 ## Tests
 
 ```sh
-node --test tests/                                    # unit tests, no dependencies
+node --test tests/*.test.mjs                          # unit tests, no dependencies
 python3 -m http.server 8765 --bind 127.0.0.1          # then open:
 # http://127.0.0.1:8765/tests/harness.html?frame=195  four cards (admin/non-admin, light/dark) fed the fixture messages
 # add &scenario=NAME to drive the card with pointer events against a fake Zigbee2MQTT; results under the cards

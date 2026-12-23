@@ -1,4 +1,4 @@
-// node --test tests/  (Node 20+, no dependencies)
+// node --test tests/*.test.mjs  (Node 20+, no dependencies)
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {test} from "node:test";
