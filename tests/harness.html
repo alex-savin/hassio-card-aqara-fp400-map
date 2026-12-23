@@ -577,6 +577,12 @@ async function softwareScenario(card) {
     emitState();
     await wait(50);
     check("A change made elsewhere shows at once; a zone without a usable rectangle is listed, not drawn", t.root.querySelectorAll(".soft .sz").length === 2 && /NookEmpty/.test($(".rows").textContent), $(".rows").textContent);
+    card.parentElement.style.width = "340px";
+    await wait(50);
+    const names = [...t.root.querySelectorAll(".rows .nm")];
+    check("Names are not cut off in a narrow card", names.some((n) => n.textContent === "Software zone 3") && names.every((n) => n.scrollWidth <= n.clientWidth), names.map((n) => n.textContent).join());
+    card.parentElement.style.width = "";
+    await wait(50);
     click('.actions [data-action="open"]');
     click('[data-action="layer"][data-layer="software"]');
     click('[data-action="soft-select"][data-id="2"]');
