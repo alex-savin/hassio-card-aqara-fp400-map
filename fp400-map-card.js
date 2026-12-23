@@ -24,7 +24,7 @@
  * This file shares no code or state with any other card.
  */
 
-export const VERSION = "0.8.0";
+export const VERSION = "0.9.0";
 const TAG = "fp400-map-card";
 
 /** The sensor holds up to 8 zones, each carried by one of endpoints 3-10 (`zone_id_N` tells which). */

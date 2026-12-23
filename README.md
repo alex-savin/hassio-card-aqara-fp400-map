@@ -50,11 +50,11 @@ converter has them and the matching device options are on in Zigbee2MQTT:
 ### Manually
 
 1. Copy `fp400-map-card.js` to `/config/www/`.
-2. Add the dashboard resource `/local/fp400-map-card.js?v=0.8.0` (type: JavaScript module). Change `?v=` on every
+2. Add the dashboard resource `/local/fp400-map-card.js?v=0.9.0` (type: JavaScript module). Change `?v=` on every
    update: browsers cache `/local/` files for a month.
 3. Add the card.
 
-The card's footnote ends with its version (`Card 0.8.0.`). If it shows an older one, the browser still has the old
+The card's footnote ends with its version (`Card 0.9.0.`). If it shows an older one, the browser still has the old
 file: reload the page (Companion app: Settings → Companion app → Debugging → Reset frontend cache).
 
 ## Configuration
