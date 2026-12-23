@@ -647,7 +647,7 @@ svg.editing-edge .mon, svg.editing-entry .entry, svg.editing-entry .entry-h, svg
 .rows .item.on { background: color-mix(in srgb, var(--zc) 16%, transparent); border-color: color-mix(in srgb, var(--zc) 60%, transparent); }
 .zsw { flex: none; width: 4px; align-self: stretch; border-radius: 2px; background: var(--zc); opacity: .55; }
 .item.on .zsw { opacity: 1; }
-.item .nm { flex: 1 1 auto; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.item .nm { flex: 1 1 auto; min-width: 0; font-weight: 500; white-space: normal; overflow-wrap: anywhere; }
 .item .st { margin-left: auto; font-size: 12px; color: var(--fp-ink2); }
 .item.on .st { color: var(--fp-ink); }
 .tgs { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; gap: 4px 8px; align-items: center; }
