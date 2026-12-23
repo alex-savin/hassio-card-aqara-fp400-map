@@ -696,7 +696,8 @@ async function viewScenario(card) {
     const fit = vb();
     const fs0 = card._fs;
     const r = svg.getBoundingClientRect();
-    const centre = {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    // Whole pixels: Chrome drops the fraction of a wheel event's position, so the card would zoom about another point.
+    const centre = {x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2)};
     const under = (p) => card._clientToUser(p.x, p.y);
     const p0 = under({x: centre.x + 40, y: centre.y + 30});
     const plain = new WheelEvent("wheel", {deltaY: -400, clientX: centre.x, clientY: centre.y, bubbles: true, cancelable: true});
